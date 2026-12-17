@@ -22,6 +22,8 @@ import { getCurrencySettings } from "../../services/settings.js";
 import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../services/list-query.js";
 import type { Page } from "../../types.js";
 import { assertTechnician } from "./shared.js";
+import { recordEvent, processEvent } from "../accounting/engine.js";
+import { getAccountingSettings } from "../../services/settings.js";
 
 const REWARD_TYPES = [
   "PERFORMANCE_BONUS",
@@ -111,7 +113,16 @@ export default async function rewardRoutes(app: FastifyInstance) {
       include: REWARD_INCLUDE,
     });
     if (!r) throw new AppError(404, "NOT_FOUND", "Record not found");
-    return serialize(r);
+    // PART 05: accounting section (POSTED / FAILED / PENDING_POLICY)
+    const events = await app.prisma.accountingEvent.findMany({
+      where: { tenantId: req.user!.tenantId, sourceType: "TechnicianReward", sourceId: r.id },
+      orderBy: { createdAt: "asc" },
+      include: { journalEntry: { select: { id: true, entryNumber: true, status: true, entryDate: true } } },
+    });
+    return {
+      ...serialize(r),
+      accounting: events.map((e) => ({ id: e.id, eventType: e.eventType, status: e.status, journalEntry: e.journalEntry ? { id: e.journalEntry.id, entryNumber: e.journalEntry.entryNumber, status: e.journalEntry.status } : null, lastError: e.lastError })),
+    };
   });
 
   // ---------------- Create ----------------
@@ -237,16 +248,41 @@ export default async function rewardRoutes(app: FastifyInstance) {
       throw new AppError(409, "INVALID_TRANSITION", `Cannot move a ${before.approvalStatus} record to ${target}`);
     }
 
-    const reward = await app.prisma.technicianReward.update({
-      where: { id: before.id },
-      data: {
-        approvalStatus: target,
-        approvedBy: target === "APPROVED" || target === "REJECTED" ? req.user.id : before.approvedBy,
-        approvalDate: target === "APPROVED" || target === "REJECTED" ? new Date() : before.approvalDate,
-        updatedBy: req.user.id,
-      },
-      include: REWARD_INCLUDE,
+    let eventId: string | null = null;
+    const reward = await app.prisma.$transaction(async (tx) => {
+      const reward = await tx.technicianReward.update({
+        where: { id: before.id },
+        data: {
+          approvalStatus: target,
+          approvedBy: target === "APPROVED" || target === "REJECTED" ? req.user.id : before.approvedBy,
+          approvalDate: target === "APPROVED" || target === "REJECTED" ? new Date() : before.approvalDate,
+          updatedBy: req.user.id,
+        },
+        include: REWARD_INCLUDE,
+      });
+      if (target === "APPROVED") {
+        // PART 05 (Q6, autoPost.technicianRewards = true): approved
+        // incentives/deductions post automatically. Direction follows the
+        // record type (same rule as the financial direction above).
+        const direction = impliedDirection(before.recordType, before.direction ?? undefined);
+        eventId = await recordEvent(tx, {
+          tenantId,
+          eventType: direction === "INCREASE" ? "TECHNICIAN_REWARD_INCENTIVE" : "TECHNICIAN_REWARD_DEDUCTION",
+          sourceType: "TechnicianReward",
+          sourceId: before.id,
+          sourceNumber: before.relatedWorkOrderRef,
+          payload: { userId: req.user.id },
+        });
+      }
+      return reward;
     });
+    // processed immediately after commit when auto-post is enabled (Q6)
+    if (eventId) {
+      const settings = await getAccountingSettings(app, tenantId);
+      if (settings.autoPost.technicianRewards) {
+        await processEvent(app, tenantId, eventId);
+      }
+    }
 
     await writeAudit(app, {
       tenantId,

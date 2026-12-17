@@ -12,6 +12,7 @@
 // If localization settings are missing entirely (e.g. an isolated test
 // tenant), the documented fallback is UTC.
 import type { FastifyInstance } from "fastify";
+import type { Prisma } from "@prisma/client";
 import { AppError } from "../plugins/errors.js";
 import { getLocalizationSettings } from "./settings.js";
 
@@ -50,9 +51,13 @@ export async function allocateDocumentNumber(
   app: FastifyInstance,
   tenantId: string,
   docType: string,
-  date = new Date()
+  date = new Date(),
+  tx?: Prisma.TransactionClient
 ): Promise<string> {
-  const seq = await app.prisma.documentSequence.findUnique({
+  // PART 05: optional transaction client - journal numbers are allocated
+  // INSIDE the posting transaction (same atomicity guarantee as PART 04).
+  const db = tx ?? app.prisma;
+  const seq = await db.documentSequence.findUnique({
     where: { tenantId_docType: { tenantId, docType } },
   });
   if (!seq) throw new AppError(404, "SEQUENCE_NOT_FOUND", `No document sequence configured for ${docType}`);
@@ -61,7 +66,7 @@ export async function allocateDocumentNumber(
   if (seq.resetPolicy !== "NEVER") {
     period = resetPeriod(seq.resetPolicy, date, await numberingTimezone(app, tenantId));
   }
-  const rows = await app.prisma.$queryRaw<{ prefix: string; padding: number; allocated: number }[]>`
+  const rows = await db.$queryRaw<{ prefix: string; padding: number; allocated: number }[]>`
     UPDATE "DocumentSequence" SET
       "nextNumber" = (
         CASE

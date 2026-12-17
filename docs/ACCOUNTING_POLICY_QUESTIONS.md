@@ -1,0 +1,19 @@
+# Accounting Policy Questions — PART 05
+
+**Date answered:** 2026-12-18 (interactive session with the product owner's representative, OOS Maintenance ERP chat session).
+**Status:** Answers below are the owner's confirmed decisions for PART 05. Q4 remains **PENDING_POLICY** by explicit owner decision; its posting rule ships disabled and events are queued, never posted with a guessed treatment.
+
+| # | Question | Answer (owner) | Consequence in PART 05 |
+|---|---|---|---|
+| Q1 | Fiscal year start and period length? | **Calendar year, 12 monthly periods** (`accounting.fiscalYearStart = 01-01`, `periodLength = MONTH`), configurable in Accounting Settings | Year creation generates 12 periods Jan-01 → Dec-31; closing procedure at year end |
+| Q2 | Service revenue recognition: accrual at invoice or at cash collection? | **Accrual at invoice (PART 06).** PART 05 posts no service revenue today | Quotations / work orders produce no accounting event until an invoice document exists (PART 06) |
+| Q3 | Inspection-fee revenue recognition? | **At the moment the fee is `COLLECTED` (cash basis for fees)**; waived = no revenue; `DEDUCTED` into a repair quote does not reverse fee revenue | Posting templates implemented (§ POSTING_RULES.md); waiver of an already-collected (posted) fee generates a mirrored reversal entry so "waived = no revenue" holds |
+| Q4 | Technician job share / payable on money collected by technicians? | **PENDING_POLICY (owner's explicit choice).** Proposed for later: configurable `TechnicianJobShareRule` (percentage or fixed per agreement) | Fee/cash events post to the **Technician Cash Clearing account only**; the company-vs-technician split stays unposted. Rule `TECHNICIAN_JOB_SHARE` seeded with status `PENDING_POLICY`; enabling it later uses the documented reversal + repost procedure (never editing posted entries) |
+| Q5 | VAT treatment (settings default 14%)? | **Tax-exclusive display; Output VAT account 2200 (payable); Input VAT 1300 (receivable)** | PART 04's `includesVat` flag continues to govern quotation display. Note: InspectionFee documents carry no tax fields, so PART 05 fee postings carry **no VAT lines** (posting one would invent an amount); VAT lines begin with PART 06 documents. Documented limitation |
+| Q6 | Post approved technician incentives/deductions automatically? | **Yes — `accounting.autoPost.technicianRewards = true`:** Dr Technician Incentives Expense / Cr Technician Payable for incentives; mirrored for deductions | PART 02's promised link to Technician Payables is now live; unapproved records never post |
+| Q7 | Opening balances? | **Owner provides cash/bank/AR/AP balances at fiscal-year start; Opening Balance journal, SUPER_ADMIN only, with a locked-period exception** | `accounting.opening_balance.post` permission; route `POST /api/accounting/opening-balances` |
+| Q8 | Who may unlock a locked period and with what evidence? | *(Default applied — flagged for owner ratification at review)* **Only `accounting.period.override` holders (SUPER_ADMIN)**; reason mandatory; audited; reopen counter incremented; re-lock re-validates | Enforced in `periods` module + audited |
+| Q9 | Cost centers by what dimension? | **Service category as the default cost center**; compound/zone as an optional secondary dimension later (configurable link table exists) | `CostCenter` type `SERVICE_CATEGORY` seeded from existing categories |
+| Q10 | Rounding of base-currency equivalents? | **HALF_UP to 2 decimals on each base amount**; FX differences accumulated per document on settlement (PART 06) | Engine rounds every base amount at line level; FX difference accounts seeded (4900/5450) |
+
+**Retroactive Q4 procedure (when the owner answers):** enable the `TECHNICIAN_JOB_SHARE` posting rule, then process the queued events through the documented *reversal + repost* procedure — posted entries are never edited; corrections are always new, mirrored journal entries (docs/ACCOUNTING_RULES.md §9).

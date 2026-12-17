@@ -1,18 +1,18 @@
 # TEST REPORT — OOS Maintenance ERP
 
-_Part 01 (Foundation) + Part 02 (Master Data) + Part 03 (Operations) + Part 04 (Services Pricing & Quotations) — final run: 2026-12-17._
+_Part 01 (Foundation) + Part 02 (Master Data) + Part 03 (Operations) + Part 04 (Services Pricing & Quotations) + Part 05 (Accounting Engine) — final run: 2026-12-18._
 
 ## Summary
 
 | Metric | Result |
 |---|---|
-| Test files | **31 / 31 passed** (18 PART 01+02, 7 PART 03, 6 PART 04) |
-| Tests | **243 / 243 passed** (48 PART 01 + 55 PART 02 + 67 PART 03 + 73 PART 04) |
-| Consecutive full-suite passing runs | 2 (re-run after every schema/frontend change) |
+| Test files | **36 / 36 passed** (18 PART 01+02, 7 PART 03, 6 PART 04, 5 PART 05) |
+| Tests | **316 / 316 passed** (48 PART 01 + 55 PART 02 + 67 PART 03 + 73 PART 04 + 73 PART 05) |
+| Consecutive full-suite passing runs | full regression re-run after every accounting subsystem; re-verified after the final change (PART05_IMPLEMENTATION_REPORT.md §3) |
 | Type checks | `backend` tsc strict: clean · `frontend` tsc strict: clean · `vite build`: clean |
 | Test database | Dedicated embedded PostgreSQL on port 54330 (isolated from the dev instance on 54329); migrated + seeded per run, stopped after |
-| Duration | ~41 s per full run |
-| Browser E2E | Real Chromium session against the Vite SPA — PART 03: full operations lifecycle; **PART 04: full commercial chain** (customer → property → service + price → request → quotation with urgent +30 % rule resolved 250→325 EGP → internal approval → sent → customer acceptance → conversion to work order; second pass through PENDING_COMMERCIAL_APPROVAL → APPROVED_FOR_EXECUTION → CONVERTED_TO_WORK_ORDER with a request-linked quotation) — zero console errors
+| Duration | not re-measured for the v0.5.0 final run (the suite grew from 243 to 316 tests) |
+| Browser E2E | **PART 05: full chain executed against a live server** — API E2E: fee collected by technician → JE posted → clearing balance 250 → remittance received → clearing zero → manual opening journal → TB/IS/BS consistent (balanced flags true); browser E2E: login → all ten accounting pages → journal entry detail (lines + totals) → reports (trial balance real figures) → **zero console errors and zero page errors** (headless Chromium; screenshots in docs/screenshots/). Earlier PARTs: real Chromium sessions — PART 03 full operations lifecycle; PART 04 full commercial chain (quotation with urgent +30 % rule → approval → send → customer acceptance → conversion to work order) — zero console errors
 
 ## Coverage by area
 
@@ -336,3 +336,65 @@ search/filters.
 ### files.test.ts additions (+4 net)
 - authenticated download endpoint; revoked session cannot fetch content;
   public `/uploads` mount removed; logo endpoint serves only the login-screen logo
+
+## PART 05 coverage by area (5 new files, 73 tests)
+
+### accounting-engine.test.ts (20 tests)
+- balanced manual journal created + posted; DRAFT then the post action
+- unbalanced entry, zero-amount line, negative amount, double-sided line,
+  single-line entry, non-postable parent and CONTROL accounts all rejected
+  (service + DB trigger via raw SQL)
+- decimal precision: `0.1 × 30` lands exactly on `0.3 × 10` (no floating-point
+  drift); hundreds of lines stay balanced with HALF_UP rounding
+- idempotency: retrying a posting returns the existing journal
+- **posted-entry immutability: direct SQL UPDATE/DELETE on posted entries/
+  lines rejected by the DB; unbalanced UPDATE rejected by the DB CHECK**
+- mirrored reversal marks the original REVERSED; double reversal and missing
+  reason rejected; reversing a DRAFT rejected
+- USD journal with an explicit rate and balanced base amounts; non-EGP
+  posting without a rate rejected with a clear error
+- re-running the accounting seed creates nothing new
+
+### accounting-events.test.ts (18 tests)
+- company collection posts Dr Cash / Cr Inspection Fee Revenue and links the
+  journal; technician collection posts Dr Technician Cash Clearing / Cr revenue
+- **20 PARALLEL postings of the same event produce exactly ONE journal**
+- waiving a PENDING fee records SKIPPED_BY_RULE and posts nothing; waiving a
+  COLLECTED fee creates a mirrored reversal
+- approved incentive posts Dr Incentives Expense / Cr Technician Payable +
+  open item; approved deduction posts the recovery; **unapproved records
+  never post**
+- **clearing balance = collected technician fees − received remittances
+  (property check)**; over-remittance rejected; remitting ANOTHER
+  technician's fees rejected; a fee cannot be tied to two concurrent
+  remittances
+- technician open items equal the payable control balance (with the
+  deductions formula)
+
+### accounting-periods.test.ts (10 tests)
+- 12 monthly periods created atomically (Jan-01 → Dec-31, Q1); duplicate and
+  overlapping years rejected by the DB trigger
+- LOCKED period rejects posting while OPEN accepts; SOFT_CLOSED requires the
+  override permission + reason (audit-traced); opening balances may post into
+  a LOCKED period (Q7 exception)
+- closing preview shows balances; **close zeroes revenue/expense into
+  Retained Earnings and closes the year**; lock/unlock with reopen counter
+
+### accounting-reports.test.ts (9 tests)
+- **trial balance sums to zero after 25 randomized postings**; CSV export
+  returns text/csv with a TOTAL row
+- **balance sheet: assets = liabilities + equity** (current result included);
+  as-of filters correct; revenue − expenses = net income flowing into the
+  balance sheet; cost-center filter narrows results
+- cash-flow net movement ties to the change in cash/bank GL balances
+- **a DRAFT never changes any report**; ledger movements + opening = closing
+  balance with drill-down to entries
+
+### accounting-security.test.ts (16 tests)
+- ACCOUNTANT positive capabilities (view/post journals, reports/ledger/cash/
+  dashboard) and negative capabilities (no CoA / settings / period locks /
+  opening balances / overrides)
+- cross-tenant isolation: an isolated tenant sees none of another tenant's
+  accounting data
+- 401 unauthenticated across the accounting routes; journal posting, period
+  lock and posting-rule changes are audited

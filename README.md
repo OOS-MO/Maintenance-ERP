@@ -2,11 +2,11 @@
 
 Enterprise Maintenance Management & Financial ERP for the **Gouna Maintenance Project (Egypt)**.
 
-**Product owner:** OOS · **Version:** 0.1.0 (PART 01 – Foundation) · **Base currency:** EGP
+**Product owner:** OOS · **Version:** 0.5.0 (PART 05 – Accounting Engine) · **Base currency:** EGP
 
 ---
 
-## What is implemented (PART 01 – Foundation)
+## What is implemented (PARTs 01–05)
 
 | Module | Status |
 |---|---|
@@ -18,9 +18,15 @@ Enterprise Maintenance Management & Financial ERP for the **Gouna Maintenance Pr
 | Document numbering (atomic, gap-free, configurable, periodic reset) | ✔ |
 | Audit trail (immutable, filterable, with before/after snapshots) | ✔ |
 | Secure file uploads (local-disk driver, S3-ready interface) | ✔ |
+| Master data (customers, properties, technicians, suppliers, services, inventory) | ✔ |
+| Operations (service requests, inspections, work orders, scheduling, execution, verification) | ✔ |
+| Commercial (service prices, pricing rules, inspection fees, quotations, approval workflow) | ✔ |
+| **Accounting engine (PART 05)**: chart of accounts, journals, fiscal periods & closing, ledgers, technician cash clearing + remittances, financial reports (TB/IS/BS/CF + CSV) | ✔ |
+| Accounting dashboard & event queue (auto-posting of fee collections, rewards, remittances) | ✔ |
+| ACCOUNTANT role + 18 accounting permissions | ✔ |
 | Dashboard with live KPIs | ✔ |
 
-Coming in the approved PART sequence: 02 Master Data → 03 Operations → 04 Accounting Engine → 05 Integrations & AI/MCP → 06 Reports & Delivery (see `docs/PHASE_COMPLETION_REPORTS.md`).
+Coming in the approved PART sequence: 06 finance documents (invoicing, receipts, payments, supplier bills) on top of the accounting engine → 07 inventory movements & COGS → integrations (see `docs/PHASE_COMPLETION_REPORTS.md`).
 
 ## Stack
 
@@ -63,7 +69,7 @@ from `.env`; you will be forced to change the password on first login).
 
 ```bash
 npm test        # full backend suite: starts a DEDICATED embedded PostgreSQL,
-                # applies migrations, seeds, runs 170 tests, stops the database
+                # applies migrations, seeds, runs 316 tests, stops the database
 ```
 
 See `docs/TEST_REPORT.md` for results.

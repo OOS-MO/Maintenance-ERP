@@ -41,6 +41,19 @@ import QuotationDetailPage from "./pages/commercial/QuotationDetailPage";
 import PriceListPage from "./pages/commercial/PriceListPage";
 import PricingRulesPage from "./pages/commercial/PricingRulesPage";
 import InspectionFeesPage from "./pages/commercial/InspectionFeesPage";
+// PART 05 - Accounting
+import AccountingDashboardPage from "./pages/accounting/AccountingDashboardPage";
+import ChartOfAccountsPage from "./pages/accounting/ChartOfAccountsPage";
+import JournalEntriesPage from "./pages/accounting/JournalEntriesPage";
+import JournalEntryDetailPage from "./pages/accounting/JournalEntryDetailPage";
+import JournalFormPage from "./pages/accounting/JournalFormPage";
+import FiscalPeriodsPage from "./pages/accounting/FiscalPeriodsPage";
+import LedgerPage from "./pages/accounting/LedgerPage";
+import AgingPage from "./pages/accounting/AgingPage";
+import CashBankPage from "./pages/accounting/CashBankPage";
+import ReportsPage from "./pages/accounting/ReportsPage";
+import AccountingSettingsPage from "./pages/accounting/AccountingSettingsPage";
+import EventsPage from "./pages/accounting/EventsPage";
 import { Spinner } from "./components/ui";
 
 function RequireAuth({ children, permission }: { children: React.ReactNode; permission?: string }) {
@@ -110,6 +123,19 @@ export default function App() {
       <Route path="/commercial/price-list" element={<RequireAuth permission="pricing.view"><PriceListPage /></RequireAuth>} />
       <Route path="/commercial/rules" element={<RequireAuth permission="pricing.view"><PricingRulesPage /></RequireAuth>} />
       <Route path="/commercial/inspection-fees" element={<RequireAuth permission="inspection_fees.view"><InspectionFeesPage /></RequireAuth>} />
+      {/* PART 05 - Accounting */}
+      <Route path="/accounting" element={<RequireAuth permission="accounting.dashboard.view"><AccountingDashboardPage /></RequireAuth>} />
+      <Route path="/accounting/journal-entries" element={<RequireAuth permission="accounting.journal.view"><JournalEntriesPage /></RequireAuth>} />
+      <Route path="/accounting/journal-entries/new" element={<RequireAuth permission="accounting.journal.create"><JournalFormPage /></RequireAuth>} />
+      <Route path="/accounting/journal-entries/:id" element={<RequireAuth permission="accounting.journal.view"><JournalEntryDetailPage /></RequireAuth>} />
+      <Route path="/accounting/fiscal-periods" element={<RequireAuth permission="accounting.period.view"><FiscalPeriodsPage /></RequireAuth>} />
+      <Route path="/accounting/ledger" element={<RequireAuth permission="accounting.ledger.view"><LedgerPage /></RequireAuth>} />
+      <Route path="/accounting/aging" element={<RequireAuth permission="accounting.ledger.view"><AgingPage /></RequireAuth>} />
+      <Route path="/accounting/cash" element={<RequireAuth permission="accounting.cash.view"><CashBankPage /></RequireAuth>} />
+      <Route path="/accounting/reports" element={<RequireAuth permission="accounting.reports.view"><ReportsPage /></RequireAuth>} />
+      <Route path="/accounting/events" element={<RequireAuth permission="accounting.dashboard.view"><EventsPage /></RequireAuth>} />
+      <Route path="/accounting/coa" element={<RequireAuth permission="accounting.coa.view"><ChartOfAccountsPage /></RequireAuth>} />
+      <Route path="/accounting/settings" element={<RequireAuth permission="accounting.settings.manage"><AccountingSettingsPage /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

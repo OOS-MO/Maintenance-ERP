@@ -19,6 +19,7 @@
 // ============================================================
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { seedAccounting } from "./accounting-seed.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
@@ -136,6 +137,25 @@ const PERMISSIONS = [
   { code: "quotations.waive", module: "quotations", description: "Approve a zero-charge (waived) quotation path for execution" },
   { code: "work_orders.execute_without_approval", module: "work_orders", description: "Start emergency work before quotation approval (audited exception, reason required)" },
   { code: "commercial_dashboard.view", module: "commercial_dashboard", description: "View the commercial dashboard and reports" },
+  // PART 05 - Accounting engine (§10)
+  { code: "accounting.coa.view", module: "accounting", description: "View the chart of accounts" },
+  { code: "accounting.coa.manage", module: "accounting", description: "Create leaf accounts, deactivate, edit names (code/type/parent immutable once used)" },
+  { code: "accounting.journal.view", module: "accounting", description: "List and view journal entries" },
+  { code: "accounting.journal.create", module: "accounting", description: "Create manual journal entries (draft)" },
+  { code: "accounting.journal.post", module: "accounting", description: "Post manual journals" },
+  { code: "accounting.journal.reverse", module: "accounting", description: "Reverse posted journal entries (reason required)" },
+  { code: "accounting.period.view", module: "accounting", description: "View fiscal years and periods" },
+  { code: "accounting.period.manage", module: "accounting", description: "Create fiscal years, soft-close periods" },
+  { code: "accounting.period.lock", module: "accounting", description: "Lock periods (reason required)" },
+  { code: "accounting.period.override", module: "accounting", description: "Unlock/reopen locked periods and post into soft-closed periods (reason required)" },
+  { code: "accounting.reports.view", module: "accounting", description: "View trial balance, income statement, balance sheet, cash flow" },
+  { code: "accounting.ledger.view", module: "accounting", description: "View general ledger, aging, control reconciliation" },
+  { code: "accounting.cash.view", module: "accounting", description: "View cash/bank accounts and the technician clearing balance" },
+  { code: "accounting.cash.manage", module: "accounting", description: "Manage cash/bank accounts" },
+  { code: "accounting.cash.remittance.record", module: "accounting", description: "Record and receive technician cash remittances" },
+  { code: "accounting.settings.manage", module: "accounting", description: "Modify accounting settings and posting-rule statuses" },
+  { code: "accounting.dashboard.view", module: "accounting", description: "View the accounting dashboard" },
+  { code: "accounting.opening_balance.post", module: "accounting", description: "Post the opening-balance journal (locked-period exception)" },
 ];
 
 const ALL_PERMISSION_CODES = PERMISSIONS.map((p) => p.code);
@@ -224,6 +244,21 @@ const ADMIN_PERMISSION_CODES = [
   "quotations.convert",
   "quotations.export",
   "commercial_dashboard.view",
+  // PART 05 - accounting (§10): ADMIN may view and post manual journals;
+  // CoA manage, period lock/override, opening balances, accounting
+  // settings and reversals stay with SUPER_ADMIN / ACCOUNTANT.
+  "accounting.coa.view",
+  "accounting.journal.view",
+  "accounting.journal.create",
+  "accounting.journal.post",
+  "accounting.period.view",
+  "accounting.period.manage",
+  "accounting.reports.view",
+  "accounting.ledger.view",
+  "accounting.cash.view",
+  "accounting.cash.manage",
+  "accounting.cash.remittance.record",
+  "accounting.dashboard.view",
 ];
 
 // COMMERCIAL_OFFICER baseline (PART 04 §13, recommended system role):
@@ -239,6 +274,25 @@ const COMMERCIAL_OFFICER_PERMISSION_CODES = [
 ];
 
 // --- Default settings (Master Instructions §7, §14; PART 04 §4/§10) ----
+// ACCOUNTANT baseline (PART 05 §10): journal create/post/reverse,
+// reports, ledger, cash & remittances - NO CoA manage, NO accounting
+// settings, NO period lock/override, NO opening balances.
+const ACCOUNTANT_PERMISSION_CODES = [
+  "dashboard.view",
+  "accounting.coa.view",
+  "accounting.journal.view",
+  "accounting.journal.create",
+  "accounting.journal.post",
+  "accounting.journal.reverse",
+  "accounting.period.view",
+  "accounting.reports.view",
+  "accounting.ledger.view",
+  "accounting.cash.view",
+  "accounting.cash.manage",
+  "accounting.cash.remittance.record",
+  "accounting.dashboard.view",
+];
+
 const DEFAULT_SETTINGS: Record<string, Record<string, unknown>> = {
   company: {
     companyName: "OOS",
@@ -331,6 +385,17 @@ const DEFAULT_SETTINGS: Record<string, Record<string, unknown>> = {
       blockCompletionOnAdditionalWork: true,
     },
   },
+  // PART 05 - accounting (confirmed policy answers, see
+  // docs/ACCOUNTING_POLICY_QUESTIONS.md)
+  accounting: {
+    fiscalYearStart: "01-01",
+    periodLength: "MONTH",
+    postingDatePolicy: "SOURCE_DATE",
+    rounding: "HALF_UP",
+    autoPost: { inspectionFees: true, technicianRewards: true, remittances: true },
+    lockPolicy: "OVERRIDE_ALLOWED",
+    defaultCostCenterType: "SERVICE_CATEGORY",
+  },
 };
 
 // --- Document sequences (operational + financial documents) ----
@@ -351,6 +416,9 @@ const DOC_SEQUENCES = [
   { docType: "INSPECTION", prefix: "INSP", padding: 5, resetPolicy: "NEVER" as const },
   // PART 04 - commercial sequences (§7)
   { docType: "INSPECTION_FEE", prefix: "INF", padding: 5, resetPolicy: "NEVER" as const },
+  // PART 05 - accounting sequences
+  { docType: "JOURNAL", prefix: "JE", padding: 6, resetPolicy: "NEVER" as const },
+  { docType: "REMITTANCE", prefix: "REM", padding: 5, resetPolicy: "NEVER" as const },
 ];
 
 // --- PART 02 master-data catalogs ------------------------------
@@ -591,6 +659,11 @@ async function main() {
       });
     }
   }
+
+  // 10. PART 05 - accounting engine seed (CoA template, posting rules,
+  // settings, sequences, cash/bank accounts, cost centers, ACCOUNTANT
+  // role). Idempotent upserts - see src/accounting-seed.ts.
+  await seedAccounting(prisma, tenant.id, ACCOUNTANT_PERMISSION_CODES);
 
   console.log(`Seed complete. Tenant: ${tenant.name} (${tenant.slug})`);
 }

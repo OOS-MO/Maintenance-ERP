@@ -46,6 +46,21 @@ const NAV: NavGroup[] = [
     ],
   },
   {
+    title: "Accounting",
+    items: [
+      { to: "/accounting", label: "Accounting Dashboard", permission: "accounting.dashboard.view", icon: icon("M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18") },
+      { to: "/accounting/journal-entries", label: "Journal Entries", permission: "accounting.journal.view", icon: icon("M4 4h16v16H4zM8 9h8M8 13h8M8 17h5") },
+      { to: "/accounting/fiscal-periods", label: "Fiscal Periods", permission: "accounting.period.view", icon: icon("M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2zM8 14h3M13 18h3") },
+      { to: "/accounting/ledger", label: "General Ledger", permission: "accounting.ledger.view", icon: icon("M4 19.5A2.5 2.5 0 016.5 17H20M2 2h20v20H2zM7 7h10M7 11h10M7 15h6") },
+      { to: "/accounting/aging", label: "Aging", permission: "accounting.ledger.view", icon: icon("M12 8v4l3 3M21 12a9 9 0 11-18 0 9 9 0 0118 0z") },
+      { to: "/accounting/cash", label: "Cash & Clearing", permission: "accounting.cash.view", icon: icon("M12 1v22M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6") },
+      { to: "/accounting/reports", label: "Reports", permission: "accounting.reports.view", icon: icon("M3 3v18h18M7 14l3-3 3 2 4-5") },
+      { to: "/accounting/events", label: "Events Queue", permission: "accounting.dashboard.view", icon: icon("M13 2L3 14h7l-1 8 10-12h-7l1-8z") },
+      { to: "/accounting/coa", label: "Chart of Accounts", permission: "accounting.coa.view", icon: icon("M12 3v18M3 8h18M3 16h18M6 5l4 3-4 3M18 13l-4 3 4 3") },
+      { to: "/accounting/settings", label: "Accounting Settings", permission: "accounting.settings.manage", icon: icon("M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 008 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H2a2 2 0 110-4h.09A1.65 1.65 0 004.6 8a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V2a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z") },
+    ],
+  },
+  {
     title: "Master Data",
     items: [
       { to: "/customers", label: "Customers", permission: "customers.read", icon: icon("M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M9 7a4 4 0 108 0 4 4 0 00-8 0") },

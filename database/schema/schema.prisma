@@ -77,6 +77,22 @@ model Tenant {
   quotations      Quotation[]
   quotationLines  QuotationLine[]
   quotationEvents QuotationEvent[]
+  // PART 05 - accounting engine
+  accounts           Account[]
+  fiscalYears        FiscalYear[]
+  fiscalPeriods      FiscalPeriod[]
+  journalEntries     JournalEntry[]
+  postingRules       PostingRule[]
+  exchangeRates      ExchangeRate[]
+  costCenters        CostCenter[]
+  costCenterLinks    CostCenterLink[]
+  accountingEvents   AccountingEvent[]
+  cashBankAccounts   CashBankAccount[]
+  remittances        TechnicianCashRemittance[]
+  remittanceFees     TechnicianCashRemittanceFee[]
+  customerOpenItems  CustomerOpenItem[]
+  supplierOpenItems  SupplierOpenItem[]
+  technicianOpenItems TechnicianOpenItem[]
 }
 
 // ------------------------- Identity & Access -------------------------
@@ -341,6 +357,9 @@ model Customer {
   // PART 04 - commercial layer
   inspectionFees InspectionFee[] @relation("CustomerInspectionFees")
   quotations     Quotation[]     @relation("CustomerQuotations")
+  // PART 05 - accounting engine
+  journalLines JournalLine[]  @relation("JournalLineCustomer")
+  openItems     CustomerOpenItem[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, externalWhatsappId])
@@ -397,6 +416,8 @@ model Property {
   // PART 04 - commercial layer
   inspectionFees InspectionFee[] @relation("PropertyInspectionFees")
   quotations     Quotation[]     @relation("PropertyQuotations")
+  // PART 05 - accounting engine
+  journalLines JournalLine[]  @relation("JournalLineProperty")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -511,6 +532,10 @@ model Technician {
   executionEvents      ExecutionEvent[]     @relation("ExecutionEventTechnician")
   // PART 04 - commercial layer (fees collected on the company's behalf)
   collectedInspectionFees InspectionFee[] @relation("TechnicianCollectedFees")
+  // PART 05 - accounting engine
+  cashRemittances  TechnicianCashRemittance[]
+  openItems        TechnicianOpenItem[]
+  journalLines     JournalLine[] @relation("JournalLineTechnician")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -658,14 +683,18 @@ model TechnicianReward {
   approvalStatus      ApprovalStatus       @default(DRAFT)
   approvedBy          String?
   approvalDate        DateTime?
+  // PART 05: link to the journal entry posted when this reward was
+  // approved (Q6 auto-post). Set exclusively by the accounting engine.
+  journalEntryId      String? @unique
   notes               String?
   createdBy           String?
   updatedBy           String?
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
-  tenant     Tenant     @relation(fields: [tenantId], references: [id])
-  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+  tenant        Tenant             @relation(fields: [tenantId], references: [id])
+  technician    Technician         @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+  journalEntry JournalEntry?      @relation("TechnicianRewardJournal", fields: [journalEntryId], references: [id])
 
   @@index([tenantId, technicianId, approvalStatus])
   @@index([tenantId, recordType])
@@ -715,6 +744,9 @@ model Supplier {
   items    InventoryItem[]
   // PART 04 - commercial layer
   quotationLines QuotationLine[] @relation("SupplierQuotationLines")
+  // PART 05 - accounting engine
+  journalLines JournalLine[]  @relation("JournalLineSupplier")
+  openItems     SupplierOpenItem[]
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -773,6 +805,8 @@ model ServiceCategory {
   // PART 04 - commercial layer
   inspectionFees InspectionFee[] @relation("CategoryInspectionFees")
   quotations     Quotation[]     @relation("CategoryQuotations")
+  // PART 05 - accounting engine
+  journalLines JournalLine[]  @relation("JournalLineServiceCategory")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -1644,6 +1678,10 @@ model InspectionFee {
   technicianId         String?
   collectionReference  String?
   collectedAt          DateTime?
+  // PART 05: link to the journal entry posted for this fee collection
+  // (null while unposted / pending policy). READ-ONLY for the business
+  // modules - set exclusively by the accounting engine.
+  journalEntryId      String?
   // one-time deduction link (transactional, advisory-locked)
   deductedInQuotationId String?            @unique
   waivedReason         String?
@@ -1666,6 +1704,7 @@ model InspectionFee {
   deductedInQuotation Quotation?        @relation("FeeDeductedInQuotation", fields: [deductedInQuotationId], references: [id])
   includedInQuotations Quotation[]      @relation("QuotationInspectionFee")
   quotationLines     QuotationLine[]    @relation("QuotationLineInspectionFee")
+  remittanceFees     TechnicianCashRemittanceFee[] @relation("RemittanceFeeLink")
 
   @@unique([tenantId, feeNumber])
   @@index([tenantId, status])
@@ -1786,6 +1825,8 @@ model Quotation {
   internalApprovedByUser  User?            @relation("QuotationInternalApprover", fields: [internalApprovedBy], references: [id])
   lines                   QuotationLine[]
   events                  QuotationEvent[]
+  // PART 05 - accounting engine (analysis dimension on journal lines)
+  journalLines            JournalLine[]  @relation("JournalLineQuotation")
 
   @@unique([tenantId, quotationNumber, revision])
   @@index([tenantId, status])
@@ -1858,4 +1899,546 @@ model QuotationEvent {
 
   @@index([tenantId, quotationId])
   @@index([tenantId, createdAt])
+}
+
+// ============================================================
+// PART 05 - Accounting Engine (v0.5.0)
+//
+// Double-entry core: Chart of Accounts, fiscal periods, journal
+// entries + lines, posting rules, exchange rates, cost centers,
+// the accounting event queue (outbox), cash/bank accounts, the
+// technician cash clearing sub-ledger (remittances) and AR/AP/
+// technician open items. Base currency: EGP. Money = Decimal only.
+//
+// DB-level defence in depth (see migration SQL):
+//  - CHECK: POSTED entries are balanced in tx AND base currency
+//  - CHECK: line amounts non-negative, debit XOR credit (> 0)
+//  - TRIGGER: POSTED/REVERSED entries and their lines are immutable
+//    (only sanctioned change: status POSTED -> REVERSED, performed
+//    by the reversal routine itself)
+//  - TRIGGER: lines may only reference ACTIVE, postable accounts
+//  - TRIGGER: fiscal periods of a tenant never overlap
+//  - UNIQUE (tenantId, idempotencyKey) -> duplicate posting impossible
+// ============================================================
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum NormalSide {
+  DEBIT
+  CREDIT
+}
+
+model Account {
+  id                 String        @id @default(cuid())
+  tenantId           String
+  code               String
+  nameEn             String
+  nameAr             String?
+  type               AccountType
+  parentId           String?
+  // only leaf, postable accounts may receive journal lines
+  isPostable         Boolean       @default(true)
+  // control accounts (AR / AP / technician payable / clearing):
+  // posted to by the engine only - never by manual journals
+  isControl          Boolean       @default(false)
+  normalSide         NormalSide
+  isCash             Boolean       @default(false)
+  isBank             Boolean       @default(false)
+  currency           String?
+  allowManualPosting Boolean       @default(true)
+  status             AccountStatus @default(ACTIVE)
+  description        String?
+  createdBy          String?
+  updatedBy         String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  tenant           Tenant             @relation(fields: [tenantId], references: [id])
+  parent           Account?           @relation("AccountTree", fields: [parentId], references: [id])
+  children         Account[]          @relation("AccountTree")
+  lines            JournalLine[]      @relation("JournalLineAccount")
+  cashBankAccounts CashBankAccount[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, type])
+  @@index([tenantId, status])
+  @@index([parentId])
+}
+
+enum FiscalYearStatus {
+  OPEN
+  CLOSED
+}
+
+enum PeriodStatus {
+  OPEN
+  SOFT_CLOSED
+  LOCKED
+}
+
+model FiscalYear {
+  id        String          @id @default(cuid())
+  tenantId  String
+  label     String
+  startDate DateTime
+  endDate   DateTime
+  status    FiscalYearStatus @default(OPEN)
+  createdBy String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  periods FiscalPeriod[]
+
+  @@unique([tenantId, label])
+  @@index([tenantId, startDate])
+}
+
+model FiscalPeriod {
+  id           String       @id @default(cuid())
+  tenantId     String
+  yearId       String
+  sequence     Int
+  // [startDate, endDate) - endDate is the EXCLUSIVE period end
+  startDate    DateTime
+  endDate      DateTime
+  status       PeriodStatus @default(OPEN)
+  lockedBy     String?
+  lockedAt     DateTime?
+  lockReason   String?
+  reopenCount  Int          @default(0)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  year          FiscalYear     @relation(fields: [yearId], references: [id])
+  journalEntries JournalEntry[]
+
+  @@unique([yearId, sequence])
+  @@index([tenantId, startDate, endDate])
+  @@index([tenantId, status])
+}
+
+enum JournalEntryStatus {
+  DRAFT
+  POSTED
+  REVERSED
+}
+
+enum JournalSourceType {
+  INSPECTION_FEE_COLLECTION
+  INSPECTION_FEE_WAIVER_REVERSAL
+  INSPECTION_FEE_CANCEL_REVERSAL
+  TECHNICIAN_REWARD
+  TECHNICIAN_CASH_REMITTANCE
+  MANUAL
+  OPENING_BALANCE
+  // reserved for PART 06/07 documents - no code path in PART 05
+  INVOICE
+  RECEIPT
+  PAYMENT
+  SUPPLIER_BILL
+  EXPENSE
+}
+
+model JournalEntry {
+  id              String             @id @default(cuid())
+  tenantId        String
+  entryNumber     String
+  entryDate       DateTime
+  periodId        String
+  status          JournalEntryStatus @default(DRAFT)
+  sourceType      JournalSourceType
+  sourceId        String?
+  sourceNumber    String?
+  // per (tenant, source action) - duplicate posting impossible
+  idempotencyKey  String?
+  description     String             @default("")
+  currency        String             @default("EGP")
+  exchangeRate    Decimal            @default(1) @db.Decimal(18, 8)
+  totalDebit      Decimal            @default(0) @db.Decimal(14, 2)
+  totalCredit     Decimal            @default(0) @db.Decimal(14, 2)
+  baseTotalDebit  Decimal            @default(0) @db.Decimal(14, 2)
+  baseTotalCredit Decimal            @default(0) @db.Decimal(14, 2)
+  reversalOfId    String?
+  reversalReason  String?
+  // reason recorded when posting into a SOFT_CLOSED period via override
+  overrideReason  String?
+  postedBy        String?
+  postedAt        DateTime?
+  createdBy       String?
+  updatedBy       String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  // soft delete - only for DRAFT entries (never POSTED; DB-enforced)
+  deletedAt       DateTime?
+
+  tenant        Tenant             @relation(fields: [tenantId], references: [id])
+  period        FiscalPeriod       @relation(fields: [periodId], references: [id])
+  reversalOf    JournalEntry?      @relation("JournalReversals", fields: [reversalOfId], references: [id])
+  reversals     JournalEntry[]     @relation("JournalReversals")
+  lines         JournalLine[]  @relation("JournalEntryLines")
+  events        AccountingEvent[] @relation("AccountingEventJournal")
+  // back-links from source documents (the FK lives on their side)
+  reward        TechnicianReward?           @relation("TechnicianRewardJournal")
+  remittance    TechnicianCashRemittance?   @relation("RemittanceJournal")
+
+  @@unique([tenantId, entryNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, entryDate])
+  @@index([tenantId, periodId, status])
+  @@index([tenantId, sourceType, sourceId])
+  @@index([reversalOfId])
+}
+
+model JournalLine {
+  id                String   @id @default(cuid())
+  tenantId          String
+  entryId           String
+  lineNo            Int
+  accountId         String
+  // exactly one of debit / credit is > 0 (DB CHECK)
+  debit             Decimal  @default(0) @db.Decimal(14, 2)
+  credit            Decimal  @default(0) @db.Decimal(14, 2)
+  currency          String   @default("EGP")
+  fxRate            Decimal  @default(1) @db.Decimal(18, 8)
+  baseDebit         Decimal  @default(0) @db.Decimal(14, 2)
+  baseCredit        Decimal  @default(0) @db.Decimal(14, 2)
+  description       String?
+  costCenterId      String?
+  // analysis dimensions
+  customerId        String?
+  technicianId      String?
+  supplierId        String?
+  propertyId        String?
+  serviceCategoryId String?
+  quotationId       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  entry            JournalEntry    @relation("JournalEntryLines", fields: [entryId], references: [id])
+  account          Account         @relation("JournalLineAccount", fields: [accountId], references: [id])
+  costCenter       CostCenter?     @relation("JournalLineCostCenter", fields: [costCenterId], references: [id])
+  customer         Customer?       @relation("JournalLineCustomer", fields: [customerId], references: [id])
+  technician       Technician?     @relation("JournalLineTechnician", fields: [technicianId], references: [id])
+  supplier         Supplier?       @relation("JournalLineSupplier", fields: [supplierId], references: [id])
+  property         Property?       @relation("JournalLineProperty", fields: [propertyId], references: [id])
+  serviceCategory  ServiceCategory? @relation("JournalLineServiceCategory", fields: [serviceCategoryId], references: [id])
+  quotation        Quotation?      @relation("JournalLineQuotation", fields: [quotationId], references: [id])
+
+  @@unique([entryId, lineNo])
+  @@index([tenantId, accountId])
+  @@index([costCenterId])
+  @@index([entryId])
+}
+
+enum PostingRuleStatus {
+  ACTIVE
+  DISABLED
+  PENDING_POLICY
+}
+
+model PostingRule {
+  id           String            @id @default(cuid())
+  tenantId     String
+  code         String
+  eventType    String
+  description  String            @default("")
+  status       PostingRuleStatus @default(ACTIVE)
+  // Zod-validated template JSON (see docs/POSTING_RULES.md):
+  // { lines: [{side, accountCode, role}], cashAccountCode?, bankAccountCode?, noPosting? }
+  template     Json
+  effectiveFrom DateTime?
+  effectiveTo  DateTime?
+  createdBy    String?
+  updatedBy    String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, code])
+  @@index([tenantId, eventType])
+}
+
+model ExchangeRate {
+  id        String   @id @default(cuid())
+  tenantId  String
+  currency  String
+  date      DateTime
+  rate      Decimal  @db.Decimal(18, 8)
+  source    String   @default("MANUAL")
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, currency, date])
+}
+
+enum CostCenterType {
+  SERVICE_CATEGORY
+  COMPOUND
+  OTHER
+}
+
+model CostCenter {
+  id        String          @id @default(cuid())
+  tenantId  String
+  code      String
+  nameEn    String
+  nameAr    String?
+  type      CostCenterType
+  parentId  String?
+  status    AccountStatus   @default(ACTIVE)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id])
+  parent CostCenter?     @relation("CostCenterTree", fields: [parentId], references: [id])
+  children CostCenter[]  @relation("CostCenterTree")
+  links   CostCenterLink[]
+  lines   JournalLine[]  @relation("JournalLineCostCenter")
+
+  @@unique([tenantId, code])
+  @@index([tenantId, type])
+}
+
+// Q9: default dimension = service category; a compound/zone secondary
+// dimension is representable but disabled until configured.
+model CostCenterLink {
+  id               String  @id @default(cuid())
+  tenantId         String
+  costCenterId     String
+  serviceCategoryId String?
+  propertyId       String?
+  createdAt        DateTime @default(now())
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id])
+  costCenter CostCenter  @relation(fields: [costCenterId], references: [id])
+
+  @@unique([tenantId, serviceCategoryId])
+  @@index([costCenterId])
+  @@index([propertyId])
+}
+
+enum AccountingEventStatus {
+  PENDING
+  POSTED
+  SKIPPED_BY_RULE
+  PENDING_POLICY
+  FAILED
+}
+
+// Outbox/queue: every business event is recorded IN THE SAME
+// TRANSACTION as the business change, then processed immediately
+// after commit (and retryable). Idempotent per (eventType, source).
+model AccountingEvent {
+  id              String                @id @default(cuid())
+  tenantId        String
+  eventType       String
+  sourceType      String
+  sourceId        String
+  sourceNumber    String?
+  payload         Json?
+  status          AccountingEventStatus @default(PENDING)
+  attempts        Int                   @default(0)
+  lastError       String?
+  journalEntryId  String?
+  processedAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id])
+  journalEntry  JournalEntry?  @relation("AccountingEventJournal", fields: [journalEntryId], references: [id])
+
+  @@unique([tenantId, eventType, sourceId])
+  @@index([tenantId, status, createdAt])
+}
+
+enum CashAccountKind {
+  CASH
+  BANK
+}
+
+// The spec's BankAccount + CashAccount, unified with a kind
+// discriminator (documented decision - identical structure).
+model CashBankAccount {
+  id             String        @id @default(cuid())
+  tenantId       String
+  kind           CashAccountKind
+  code           String
+  nameEn         String
+  nameAr         String?
+  accountId      String
+  currency       String        @default("EGP")
+  // informational opening figure; the books open via the Opening
+  // Balance journal (Q7), this column labels the account
+  openingBalance Decimal       @default(0) @db.Decimal(14, 2)
+  status         AccountStatus @default(ACTIVE)
+  createdBy      String?
+  updatedBy      String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  account Account @relation(fields: [accountId], references: [id])
+
+  @@unique([tenantId, code])
+  @@index([tenantId, kind])
+}
+
+enum RemittanceMethod {
+  CASH
+  BANK_TRANSFER
+}
+
+enum RemittanceStatus {
+  DRAFT
+  RECEIVED
+  CANCELLED
+}
+
+// Technician hands collected company cash back to the company.
+// Posting on RECEIVED: Dr Cash/Bank / Cr Technician Cash Clearing.
+model TechnicianCashRemittance {
+  id               String           @id @default(cuid())
+  tenantId         String
+  remittanceNumber String
+  technicianId     String
+  amount           Decimal          @db.Decimal(14, 2)
+  currency         String           @default("EGP")
+  method           RemittanceMethod
+  reference        String?
+  receivedBy       String?
+  receivedAt       DateTime?
+  status           RemittanceStatus  @default(DRAFT)
+  journalEntryId   String? @unique
+  notes            String?
+  createdBy        String?
+  updatedBy        String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  tenant        Tenant              @relation(fields: [tenantId], references: [id])
+  technician    Technician          @relation(fields: [technicianId], references: [id])
+  journalEntry  JournalEntry?       @relation("RemittanceJournal", fields: [journalEntryId], references: [id])
+  fees          TechnicianCashRemittanceFee[]
+
+  @@unique([tenantId, remittanceNumber])
+  @@index([tenantId, technicianId, status])
+}
+
+// Selected fee references: must belong to THIS technician, be
+// TECHNICIAN-collected + COLLECTED, and not exceed the outstanding
+// (advisory-locked transaction; enforced in the remittance routes).
+model TechnicianCashRemittanceFee {
+  id           String   @id @default(cuid())
+  tenantId     String
+  remittanceId String
+  feeId        String
+  createdAt    DateTime @default(now())
+
+  tenant     Tenant                  @relation(fields: [tenantId], references: [id])
+  remittance TechnicianCashRemittance @relation(fields: [remittanceId], references: [id])
+  fee        InspectionFee           @relation("RemittanceFeeLink", fields: [feeId], references: [id])
+
+  @@unique([remittanceId, feeId])
+  @@index([feeId])
+}
+
+enum OpenItemStatus {
+  OPEN
+  SETTLED
+  CANCELLED
+}
+
+// AR sub-ledger: one open item per source document. PART 05 creates
+// none (no customer invoices until PART 06); aging + reconciliation
+// endpoints exist and the control account reconciles (to zero).
+model CustomerOpenItem {
+  id             String         @id @default(cuid())
+  tenantId       String
+  customerId     String
+  originType     String
+  originId       String
+  originNumber   String?
+  dueDate        DateTime
+  originalAmount Decimal        @db.Decimal(14, 2)
+  openAmount     Decimal        @db.Decimal(14, 2)
+  currency       String         @default("EGP")
+  status         OpenItemStatus @default(OPEN)
+  journalEntryId String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@unique([tenantId, originType, originId])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, dueDate])
+}
+
+// AP sub-ledger: same shape, supplier side. PART 05 creates none.
+model SupplierOpenItem {
+  id             String         @id @default(cuid())
+  tenantId       String
+  supplierId     String
+  originType     String
+  originId       String
+  originNumber   String?
+  dueDate        DateTime
+  originalAmount Decimal        @db.Decimal(14, 2)
+  openAmount     Decimal        @db.Decimal(14, 2)
+  currency       String         @default("EGP")
+  status         OpenItemStatus @default(OPEN)
+  journalEntryId String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  supplier Supplier @relation(fields: [supplierId], references: [id])
+
+  @@unique([tenantId, originType, originId])
+  @@index([tenantId, supplierId, status])
+  @@index([tenantId, dueDate])
+}
+
+// Technician payables sub-ledger: open items are created when an
+// approved reward posts (Q6). Due date = approval date (settlement
+// terms arrive with PART 06 documents).
+model TechnicianOpenItem {
+  id             String         @id @default(cuid())
+  tenantId       String
+  technicianId   String
+  originType     String
+  originId       String
+  originNumber   String?
+  dueDate        DateTime
+  originalAmount Decimal        @db.Decimal(14, 2)
+  openAmount     Decimal        @db.Decimal(14, 2)
+  currency       String         @default("EGP")
+  status         OpenItemStatus @default(OPEN)
+  journalEntryId String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id])
+  technician Technician       @relation(fields: [technicianId], references: [id])
+
+  @@unique([tenantId, originType, originId])
+  @@index([tenantId, technicianId, status])
+  @@index([tenantId, dueDate])
 }

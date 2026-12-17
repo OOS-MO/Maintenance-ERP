@@ -1,0 +1,20 @@
+# IMPLEMENTATION ROADMAP — OOS Maintenance ERP
+
+Status legend: ✔ delivered and regression-tested · ▶ next · ○ planned (not started)
+
+| PART | Title | Status | Notes |
+|---|---|---|---|
+| PART 01 | Foundation (auth, RBAC, audit, settings, numbering, storage) | ✔ v0.1.0 | baseline |
+| PART 02 | Master Data (customers, technicians, suppliers, inventory master, incentives) | ✔ v0.2.0 | technician payables groundwork |
+| PART 03 | Operations (requests, inspections, work orders, execution, completion) | ✔ v0.3.0 | |
+| PART 04 | Services Pricing & Quotations (prices, rules, inspection fees, quotations) | ✔ v0.4.0 | 31 test files / 243 tests |
+| PART 05 | **Accounting Engine** (CoA, journals, periods, ledgers, clearing, reports) | ✔ v0.5.0 | 36 files / 316 tests; policy Q4 PENDING_POLICY |
+| PART 06 | Finance Documents (customer invoices, receipts, payments, supplier bills, expenses) | ▶ next | plugs into the PART 05 posting engine; resolves Q4 impact when the owner answers |
+| PART 07 | Inventory Transactions (receipts, issues, valuation, COGS) | ○ | registered posting-rule placeholders exist |
+| PART 08+ | Contracts, warranty, communications integrations, AI Engine & MCP, BI | ○ | |
+
+**Open policy items waiting for the owner:**
+
+- **Q4** — technician job share of collected money (rule `TECHNICIAN_JOB_SHARE`, status `PENDING_POLICY`, events queued; enabling = documented reversal + repost procedure in `docs/POSTING_RULES.md`).
+- **Q8** — period override restricted to SUPER_ADMIN shipped as the proposed default; ratification requested in review.
+- VAT treatment on inspection-fee postings carries no tax lines in PART 05 (fee documents have no tax fields); PART 06 documents bring VAT lines on accounts 2200/1300.

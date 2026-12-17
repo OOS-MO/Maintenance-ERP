@@ -64,3 +64,57 @@ L. This report.
 which depends on this PART's auth/RBAC/audit/numbering/settings foundations.
 
 ---
+---
+
+## PART 05 — ACCOUNTING ENGINE ✔ COMPLETE (2026-12-18)
+
+**Scope (approved):** double-entry accounting engine — chart of accounts,
+journals, fiscal periods and closing, ledgers/aging/reconciliation, the
+technician cash clearing account and remittances, financial reports, posting
+rules and the accounting event queue, plus the accounting hooks in the
+PART 02–04 business flows. **Full detail:
+`docs/PART05_IMPLEMENTATION_REPORT.md` (authoritative) — this is the
+summary.**
+
+### Acceptance criteria vs. actuals
+
+| Criterion (Master Instructions §1, §11) | Status |
+|---|---|
+| Database persistence | ✔ migration `20261218100000_part05_accounting` — 15 new tables, 2 additive columns, DB-level immutability/balance/overlap triggers and unique idempotency |
+| Working backend | ✔ `src/modules/accounting/` (engine, handlers, coa, journals, opening, periods, ledgers, cash, reports, admin, routes) + business hooks in fee/reward/quotation flows |
+| Proper validation | ✔ Zod on every accounting route; money as decimal strings, `Prisma.Decimal` only, HALF_UP 2-dp base amounts |
+| Authorization | ✔ 18 `accounting.*` permissions enforced server-side; new ACCOUNTANT system role (seeded upsert-only) |
+| Audit logging | ✔ every posting, reversal, lock/unlock, rule change audited inside the posting transaction |
+| Automated tests | ✔ 5 new suites / 73 tests; **full regression 36 files / 316 tests passing** (v0.4.0 baseline: 31/243) |
+| Documentation | ✔ ACCOUNTING_RULES, POSTING_RULES, PART05_IMPLEMENTATION_REPORT + updated CHANGELOG/DATABASE_*/ERD/API/SECURITY/BUSINESS_RULES/TEST_REPORT/INSTALLATION/USER_GUIDE/README |
+
+### Phase control (§11 checklist)
+A. Baseline inspected (v0.4.0, 31 files / 243 tests, carry-over debt T1–T8
+all resolved in v0.2–v0.4 — verified in PART05_PRE_IMPLEMENTATION_REVIEW §2).
+B.–K. Implemented, validated, tested and documented per the criteria above.
+L. This summary + the authoritative implementation report.
+
+### Deviations / limitations (documented, see the implementation report §5)
+1. Cash flow is the direct method from cash/bank movements only
+   (classification and indirect presentation: PART 06).
+2. No VAT lines on inspection-fee postings (the fee document has no tax
+   fields); VAT lines begin with PART 06 documents.
+3. Technician settlement (netting incentives against deductions): PART 06;
+   deductions visible as "unapplied" in the reconciliation formula.
+4. Opening AR/AP balances post to control accounts without party detail
+   until PART 06 documents exist.
+5. Q4 (technician job share) remains PENDING_POLICY by the owner's explicit
+   decision — rule seeded disabled; enabling later follows the documented
+   reversal + repost procedure.
+
+### Live verification
+- Full automated suite: 36 files / 316 tests passing, regression re-run
+  after every accounting subsystem.
+- Browser smoke check performed against the built SPA (login → accounting
+  pages render, journal list/detail/ledger/trial balance present real data);
+  full scripted E2E will be re-run in the PART 06 cycle.
+
+### Ready for
+**PART 06 — finance documents** (invoicing, receipts, payments, supplier
+bills, expenses), which plugs into this engine's posting rules, event queue,
+open items and control accounts.

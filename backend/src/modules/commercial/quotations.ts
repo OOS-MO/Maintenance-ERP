@@ -25,6 +25,8 @@ import { allocateDocumentNumber } from "../../services/numbering.js";
 import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../services/list-query.js";
 import { getCurrencySettings, getPricingSettings } from "../../services/settings.js";
 import type { Page } from "../../types.js";
+import { recordEvent } from "../accounting/engine.js";
+import { auditSkippedEvent } from "../accounting/handlers.js";
 import { computeQuotationTotals, D, dec, discountPercentOf, jsonSafe, money, roundMoney, type TotalsLine } from "./money.js";
 import {
   assertQuotation,
@@ -1130,6 +1132,18 @@ export default async function quotationRoutes(app: FastifyInstance) {
               where: { id: fee.id },
               data: { status: "DEDUCTED", deductedInQuotationId: quotation.id, updatedBy: req.user!.id },
             });
+            // PART 05 (Q3): deduction does NOT reverse fee revenue - the
+            // event is recorded (same transaction) as SKIPPED_BY_RULE.
+            await recordEvent(tx, {
+              tenantId,
+              eventType: "INSPECTION_FEE_DEDUCTED",
+              sourceType: "InspectionFee",
+              sourceId: fee.id,
+              sourceNumber: fee.feeNumber,
+              payload: { quotationNumber: quotation.quotationNumber, userId: req.user!.id },
+              initialStatus: "SKIPPED_BY_RULE",
+            });
+            await auditSkippedEvent(tx, tenantId, req.user!.id, "INSPECTION_FEE_DEDUCTED", fee.id, `Fee deducted into quotation ${quotation.quotationNumber}`);
           }
         }
 

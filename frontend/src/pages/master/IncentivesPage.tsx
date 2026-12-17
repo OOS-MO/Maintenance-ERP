@@ -3,6 +3,7 @@ import { api } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { ConfirmDialog, ErrorBanner, Field, Modal, Pagination, Spinner, SuccessBanner } from "../../components/ui";
 import { Chip, EmptyRow, PageHeader, fmtDate, fmtDateTime, fmtMoney, humanize, useCatalog, useList } from "../../components/master";
+import { AccountingEventsPanel, type AccountingEventRef } from "../../components/accounting";
 
 interface TechnicianOption {
   id: string;
@@ -39,6 +40,10 @@ interface RewardPayload {
   relatedWorkOrderRef: string;
   notes: string;
   submit: boolean;
+}
+
+interface RewardDetail extends RewardRow {
+  accounting: AccountingEventRef[];
 }
 
 const APPROVAL_STATUSES: readonly string[] = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED"];
@@ -182,6 +187,32 @@ export default function IncentivesPage() {
   const [cancelTarget, setCancelTarget] = useState<RewardRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // PART 05: reward detail panel (summary + accounting events)
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<RewardDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailBusy, setDetailBusy] = useState(false);
+
+  const openDetail = async (id: string) => {
+    setDetailId(id);
+    setDetail(null);
+    setDetailError(null);
+    setDetailBusy(true);
+    try {
+      const reward = await api<RewardDetail>(`/api/rewards/${id}`);
+      setDetail(reward);
+    } catch (err) {
+      setDetailError((err as Error).message);
+    } finally {
+      setDetailBusy(false);
+    }
+  };
+
+  const closeDetail = () => {
+    setDetailId(null);
+    setDetail(null);
+    setDetailError(null);
+  };
 
   const canCreate = hasPermission("technicians.rewards.create");
   const canApprove = hasPermission("technicians.rewards.approve");
@@ -360,7 +391,9 @@ export default function IncentivesPage() {
                   {data.items.map((r) => (
                     <tr key={r.id} className="hover:bg-slate-50">
                       <td className="table-td font-medium text-slate-700">
-                        {r.technician.fullName}
+                        <button className="text-blue-700 hover:underline" onClick={() => openDetail(r.id)} title="View record + accounting">
+                          {r.technician.fullName}
+                        </button>
                         <span className="ml-1 text-xs text-slate-400">({r.technician.code})</span>
                       </td>
                       <td className="table-td whitespace-nowrap text-slate-500">{humanize(r.recordType)}</td>
@@ -497,6 +530,79 @@ export default function IncentivesPage() {
           onCancel={() => setCancelTarget(null)}
           busy={busy}
         />
+      ) : null}
+
+      {detailId ? (
+        <Modal title={`Reward record — ${detail?.technician.fullName ?? "…"}`} onClose={closeDetail} wide>
+          <ErrorBanner error={detailError} />
+          {detailBusy || !detail ? (
+            <Spinner />
+          ) : (
+            <>
+              <div className="grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Technician</div>
+                  <div className="text-slate-700">
+                    {detail.technician.fullName} <span className="text-xs text-slate-400">({detail.technician.code})</span>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Type</div>
+                  <div className="text-slate-700">{humanize(detail.recordType)}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Amount</div>
+                  <div className="font-medium text-slate-700">{fmtMoney(detail.amount, detail.currency)}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Direction</div>
+                  <div><DirectionBadge value={detail.effectiveDirection} /></div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Status</div>
+                  <div><Chip value={detail.approvalStatus} /></div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Approved by / date</div>
+                  <div className="text-slate-700">
+                    {detail.approvedBy ? `${detail.approvedBy}${detail.approvalDate ? ` — ${fmtDate(detail.approvalDate)}` : ""}` : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Work order ref</div>
+                  <div className="text-slate-700">{detail.relatedWorkOrderRef ?? "—"}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Created</div>
+                  <div className="text-slate-700">{fmtDateTime(detail.createdAt)}</div>
+                </div>
+              </div>
+              {detail.reason || detail.notes ? (
+                <div className="mt-3 space-y-2 text-sm">
+                  {detail.reason ? (
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Reason</div>
+                      <div className="whitespace-pre-wrap text-slate-600">{detail.reason}</div>
+                    </div>
+                  ) : null}
+                  {detail.notes ? (
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Notes</div>
+                      <div className="whitespace-pre-wrap text-slate-600">{detail.notes}</div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="mt-5 border-t border-slate-200 pt-4">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Accounting</h3>
+                <AccountingEventsPanel events={detail.accounting} />
+              </div>
+              <div className="mt-5 flex justify-end">
+                <button className="btn-secondary" onClick={closeDetail}>Close</button>
+              </div>
+            </>
+          )}
+        </Modal>
       ) : null}
     </div>
   );

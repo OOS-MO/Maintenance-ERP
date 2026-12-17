@@ -8,6 +8,7 @@ import { ErrorBanner, Field, Modal, Pagination, Spinner } from "../../components
 import { EmptyRow, PageHeader, fmtDateTime, useCatalog, useList } from "../../components/master";
 import { CommercialChip, fmtAmount } from "../../components/commercial";
 import { ReasonDialog } from "../../components/ops";
+import { AccountingEventsPanel, type AccountingEventRef } from "../../components/accounting";
 
 interface InspectionFeeRow {
   id: string;
@@ -76,6 +77,10 @@ interface Technician {
   status: string;
 }
 
+interface InspectionFeeDetail extends InspectionFeeRow {
+  accounting: AccountingEventRef[];
+}
+
 const customerLabel = (c: { firstName: string | null; lastName: string | null; companyName: string | null }) =>
   c.companyName ?? `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim();
 
@@ -119,6 +124,32 @@ export default function InspectionFeesPage() {
   const [collectForm, setCollectForm] = useState(emptyCollectForm);
   const [waiveTarget, setWaiveTarget] = useState<InspectionFeeRow | null>(null);
   const [cancelTarget, setCancelTarget] = useState<InspectionFeeRow | null>(null);
+  // PART 05: fee detail panel (summary + accounting events)
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<InspectionFeeDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailBusy, setDetailBusy] = useState(false);
+
+  const openDetail = async (id: string) => {
+    setDetailId(id);
+    setDetail(null);
+    setDetailError(null);
+    setDetailBusy(true);
+    try {
+      const fee = await api<InspectionFeeDetail>(`/api/inspection-fees/${id}`);
+      setDetail(fee);
+    } catch (err) {
+      setDetailError((err as Error).message);
+    } finally {
+      setDetailBusy(false);
+    }
+  };
+
+  const closeDetail = () => {
+    setDetailId(null);
+    setDetail(null);
+    setDetailError(null);
+  };
 
   const createFee = async (e: FormEvent) => {
     e.preventDefault();
@@ -253,7 +284,15 @@ export default function InspectionFeesPage() {
             <tbody className="divide-y divide-slate-100">
               {list.data.items.map((fee) => (
                 <tr key={fee.id}>
-                  <td className="table-td font-mono text-xs font-medium">{fee.feeNumber}</td>
+                  <td className="table-td font-mono text-xs font-medium">
+                    <button
+                      className="text-blue-700 hover:underline"
+                      onClick={() => openDetail(fee.id)}
+                      title="View fee detail + accounting"
+                    >
+                      {fee.feeNumber}
+                    </button>
+                  </td>
                   <td className="table-td">{customerLabel(fee.customer)}</td>
                   <td className="table-td">{fee.property.name}</td>
                   <td className="table-td">{fee.category.nameEn}</td>
@@ -451,6 +490,58 @@ export default function InspectionFeesPage() {
           onCancel={() => setCancelTarget(null)}
           busy={busy}
         />
+      ) : null}
+
+      {detailId ? (
+        <Modal title={`Inspection fee ${detail?.feeNumber ?? "…"}`} onClose={closeDetail} wide>
+          <ErrorBanner error={detailError} />
+          {detailBusy || !detail ? (
+            <Spinner />
+          ) : (
+            <>
+              <div className="grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Customer</div>
+                  <div className="text-slate-700">{customerLabel(detail.customer)}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Property</div>
+                  <div className="text-slate-700">{detail.property.name}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Category / Service</div>
+                  <div className="text-slate-700">
+                    {detail.category.nameEn}
+                    {detail.service ? ` / ${detail.service.nameEn}` : ""}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Amount</div>
+                  <div className="font-medium text-slate-700">{fmtAmount(detail.amount, detail.currency)}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Status</div>
+                  <div><CommercialChip value={detail.status} /></div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Collected</div>
+                  <div className="text-slate-700">
+                    {detail.collectedBy
+                      ? `${detail.collectedBy === "TECHNICIAN" && detail.technician ? `${detail.technician.fullName} (technician)` : "Company"}${detail.collectedAt ? ` — ${fmtDateTime(detail.collectedAt)}` : ""}`
+                      : "—"}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-5 border-t border-slate-200 pt-4">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Accounting</h3>
+                <AccountingEventsPanel events={detail.accounting} />
+              </div>
+              <div className="mt-5 flex justify-end">
+                <button className="btn-secondary" onClick={closeDetail}>Close</button>
+              </div>
+            </>
+          )}
+        </Modal>
       ) : null}
     </div>
   );

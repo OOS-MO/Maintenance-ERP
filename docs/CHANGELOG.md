@@ -1,5 +1,100 @@
 # CHANGELOG — OOS Maintenance ERP
 
+## 0.5.0 — PART 05: Accounting Engine (2026-12-18)
+
+### Added
+- **Database migration `20261218100000_part05_accounting`** (new tables
+  only; previous migrations untouched): 15 new tables — `Account`,
+  `FiscalYear`, `FiscalPeriod`, `JournalEntry`, `JournalLine`, `PostingRule`,
+  `ExchangeRate`, `CostCenter`, `CostCenterLink`, `AccountingEvent`,
+  `CashBankAccount` (the spec's BankAccount + CashAccount unified with a
+  CASH|BANK `kind` discriminator — documented decision),
+  `TechnicianCashRemittance` + `TechnicianCashRemittanceFee`,
+  `CustomerOpenItem`, `SupplierOpenItem`, `TechnicianOpenItem`; additive
+  columns `InspectionFee.journalEntryId` and `TechnicianReward.journalEntryId`
+  (unique).
+- **DB-level defence in depth (all tested)**: CHECK that a POSTED entry
+  balances in transaction AND base currency with non-negative totals; CHECK
+  line non-negativity + debit XOR credit; TRIGGER `JournalEntry_immutable`
+  (POSTED/REVERSED rows reject UPDATE/DELETE; sole sanctioned change =
+  status POSTED→REVERSED by the reversal routine); TRIGGER `JournalLine_guard`
+  (lines of non-DRAFT entries immutable); TRIGGER `JournalLine_account_check`
+  (ACTIVE postable same-tenant accounts only); TRIGGER `Account_change_guard`
+  (code/type/parent immutable once journal history exists); TRIGGER
+  `FiscalPeriod_no_overlap` / `FiscalYear_no_overlap`; UNIQUE
+  `(tenantId, idempotencyKey)` — duplicate posting impossible at the DB level;
+  UNIQUE `(tenantId, entryNumber)`, `(tenantId, eventType, sourceId)` on
+  events and `reversalOfId` (one reversal per original).
+- **Accounting engine (`src/modules/accounting/`)**: posting core
+  (engine.ts) with balance validation in transaction + base currency,
+  idempotent posting (retries return the existing entry), period control
+  (LOCKED rejected; SOFT_CLOSED needs override + reason; opening-balance
+  exception), Decimal-only money with HALF_UP 2-dp base rounding, one
+  transaction for entry + lines + audit, full/partial reversal engine with
+  mirrored lines and a mandatory reason; event handlers per business event;
+  CoA, manual journals/drafts, opening balances, fiscal years/periods/
+  closing, general ledger + aging + reconciliation, cash & bank accounts,
+  technician cash clearing + remittances, financial reports (trial balance,
+  income statement, balance sheet, cash flow + CSV), admin (event queue +
+  retry, posting rules, exchange rates, accounting settings, dashboard).
+- **Business hooks (outbox pattern)**: inspection fee collect/waive/cancel,
+  technician reward approval, quotation fee deduction — every `AccountingEvent`
+  row is written **in the same transaction** as the business change, then
+  processed after commit; failures land in the FAILED queue (retryable),
+  never silently dropped.
+- **Chart of accounts seeded template** (codes 1000..5450 incl. Technician
+  Cash Clearing 1150, AR 1200, AP-Suppliers 2110, Technician Payable 2120,
+  Output VAT 2200, Input VAT 1300, Retained Earnings 3200, Inspection Fee
+  Revenue 4110, Technician Incentives Expense 5200, FX Gains 4900 / FX
+  Losses 5450) — full list in docs/ACCOUNTING_RULES.md §3.
+- **Posting rules seeded** incl. `PENDING_POLICY` placeholders:
+  `TECHNICIAN_JOB_SHARE` stays disabled by the owner's Q4 decision (events
+  queued, nothing posted); PART 06/07 document types registered without code
+  paths.
+- **Fiscal periods & closing**: calendar-year monthly periods (Q1),
+  soft-close / lock / unlock with audit and reopen counter, closing preview,
+  year-end close that zeroes P&L into Retained Earnings (3200) via an
+  explicitly posted closing entry.
+- **Multi-currency journals**: base currency EGP, manual `ExchangeRate`
+  table, per-line transaction + base amounts (`Decimal(14,2)`), rates
+  `Decimal(18,8)`; non-EGP entries require a supplied or resolvable rate.
+- **New RBAC**: 18 accounting permission codes + the **ACCOUNTANT** system role
+  (journal create/post/reverse, reports, ledger, cash; no CoA/settings/
+  period-lock/opening-balance). ADMIN gets view/post/reports/ledger/cash;
+  sensitive permissions stay with SUPER_ADMIN. Seed is upsert-only
+  (SUPER_ADMIN reset).
+- **Frontend**: 12 accounting pages + the events queue (Dashboard, Chart of
+  Accounts, Journal Entries + detail, Create Manual Journal with live
+  balancing, Fiscal Periods & Closing, General Ledger, Aging, Cash & Clearing
+  incl. remittance recording, Reports with CSV export, Accounting Settings,
+  Events Queue), Accounting navigation group, and "Accounting" panels in the
+  inspection-fee and incentive detail views.
+- **Documentation**: ACCOUNTING_RULES, POSTING_RULES,
+  PART05_IMPLEMENTATION_REPORT (+ updated CHANGELOG/DATABASE_CHANGES/
+  DATABASE_SCHEMA/ERD/API/SECURITY/BUSINESS_RULES/TEST_REPORT/USER_GUIDE).
+- **Tests**: 73 new tests in 5 suites — accounting-engine (20),
+  accounting-events (18), accounting-periods (10), accounting-reports (9),
+  accounting-security (16). Full suite: **36 files / 316 tests passing**
+  (was 31/243 at v0.4.0), including all PART 01–04 suites untouched and green.
+
+### Known limitations (documented, not hidden)
+- Cash flow is the **direct method from cash/bank movements only**;
+  classification and the indirect presentation arrive with PART 06.
+- No VAT lines on inspection-fee postings (the fee document has no tax
+  fields — posting an amount would invent one); VAT lines begin with PART 06
+  documents.
+- Technician settlement (netting incentives against deductions) is PART 06;
+  deductions show as "unapplied" in the reconciliation formula.
+- Opening AR/AP balances post to control accounts without party detail
+  until PART 06 documents exist.
+- Q4 (technician job share) remains PENDING_POLICY by the owner's explicit
+  decision — enabled later via the documented reversal + repost procedure.
+
+### Browser E2E (PART 05)
+- Live-server E2E chain: fee collected by technician → journal posted → clearing balance → remittance → clearing zero → manual opening journal → TB/IS/BS consistent numbers; browser pass (headless Chromium): login → all accounting pages → journal detail → reports, zero console errors (screenshots in docs/screenshots/). Browser smoke against the built SPA (login → accounting
+  pages render, journal list/detail/ledger/trial balance present real data);
+  full scripted E2E will be re-run in the PART 06 cycle.
+
 ## 0.4.0 — PART 04: Services Pricing & Quotations (2026-12-17)
 
 ### Added

@@ -362,3 +362,119 @@ with `inspectionFeeId`); it is transactional, advisory-locked and one-time
 | GET | `/` | `commercial_dashboard.view` | status counts, monthly quoted vs converted, pending decisions, overdue quotations, executed-without-approval WOs, inspection-fee stats |
 | GET | `/variance/:workOrderId` | `commercial_dashboard.view` | quoted vs realized cost/margin per completed WO |
 | POST | `/unapproved-executed` | `commercial_dashboard.view` | register/list retroactive commercial closure for emergency executions |
+
+---
+
+# PART 05 — ACCOUNTING
+
+All accounting endpoints live under `/api/accounting` (JSON, authenticated;
+money travels as **strings** — `Decimal(14,2)` amounts, `Decimal(18,8)`
+rates — and is parsed to `Prisma.Decimal` server-side, never float).
+Base currency EGP. Every route validates its query/body with Zod.
+
+## Chart of accounts — `/api/accounting/accounts`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/api/accounting/accounts` | `accounting.coa.view` | Chart of accounts (hierarchy, flags, balances) |
+| POST | `/api/accounting/accounts` | `accounting.coa.manage` | Create a leaf account `{ code, type, nameEn, nameAr?, parentId?, … }`; duplicate code → 409 `ACCOUNT_CODE_EXISTS`; type must match the parent (`PARENT_TYPE_MISMATCH`) |
+| PATCH | `/api/accounting/accounts/:id` | `accounting.coa.manage` | Rename / deactivate. `code`/`type`/`parent` immutable once the account has journal history (DB trigger) |
+
+## Journal entries — `/api/accounting/journal-entries`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/` | `accounting.journal.view` | Filters: `status` (DRAFT\|POSTED\|REVERSED), `sourceType`, `currency`, `from`/`to` (entry dates), `minAmount`, `accountId` + pagination/sorting. Items summarize number, date, status, source, totals (strings), reversal link, line count, account codes |
+| GET | `/:id` | `accounting.journal.view` | Full entry with lines (account, debit/credit + base amounts as strings), period, reversal chain |
+| POST | `/` | `accounting.journal.create` | `{ description, entryDate?, currency (default EGP), exchangeRate?, lines: [{ accountCode, debit\|credit (decimal strings), description?, costCenterId?, …dims }], sourceNote?, post: true\|false }` — `post:false` (default) saves a DRAFT; `post:true` posts immediately. Control accounts rejected (`CONTROL_ACCOUNT_FORBIDDEN`); unbalanced/non-side lines → 400 `ACCOUNTING_RULE_VIOLATION` |
+| POST | `/:id/post` | `accounting.journal.post` | DRAFT → POSTED; `{ overrideReason? }` for SOFT_CLOSED periods |
+| DELETE | `/:id` | `accounting.journal.create` | DRAFT only (409 `NOT_DRAFT`) |
+| POST | `/:id/reverse` | `accounting.journal.reverse` | `{ reason (mandatory), entryDate?, overrideReason?, partial? : [{ lineNo, amount }] }` — full or partial mirrored reversal; second reversal → 409 `ALREADY_REVERSED`; reason required (`REVERSAL_REASON_REQUIRED`) |
+
+## Opening balances — `/api/accounting/opening-balances`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/` | `accounting.opening_balance.post` | `{ entryDate, currency?, exchangeRate?, lines }` — the Q7 opening-balance journal; the sole exception allowed to post into a LOCKED period |
+
+## Fiscal years & periods — `/api/accounting`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/fiscal-years` | `accounting.period.view` | Years with their periods and status counters |
+| POST | `/fiscal-years` | `accounting.period.manage` | `{ label, startDate, endDate }` — monthly periods generated; overlaps rejected by trigger |
+| POST | `/periods/:id/soft-close` | `accounting.period.manage` | OPEN → SOFT_CLOSED |
+| POST | `/periods/:id/lock` | `accounting.period.lock` | → LOCKED (mandatory reason) |
+| POST | `/periods/:id/unlock` | `accounting.period.override` | Reopen (audited; `reopenCount` incremented) |
+| GET | `/periods/:id/closing-preview` | `accounting.period.view` | P&L balances that the closing entry would zero into Retained Earnings |
+| POST | `/periods/:id/close` | `accounting.period.lock` | Year-end close: posts the explicitly previewed closing entry and marks the period CLOSED |
+
+## Ledgers & reconciliation — `/api/accounting`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ledger?accountId&from&to` | `accounting.ledger.view` | General ledger movement per account (posted entries only) |
+| GET | `/aging/customers\|suppliers\|technicians?asOf` | `accounting.ledger.view` | Open-item aging buckets per party |
+| GET | `/reconciliation` | `accounting.ledger.view` | Control-account ↔ subledger equality + the technician clearing invariant (collected fees − remittances) |
+
+## Cash & clearing — `/api/accounting`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/cash-accounts` | `accounting.cash.view` | Cash/bank accounts with opening + GL balances |
+| POST | `/cash-accounts` | `accounting.cash.manage` | `{ code, kind: CASH\|BANK, nameEn, nameAr?, accountId, currency }` — CASH must link an `isCash` account (1101), BANK an `isBank` account (1110) (`NOT_CASH_ACCOUNT` / `NOT_BANK_ACCOUNT` / `INVALID_ACCOUNT`) |
+| GET | `/clearing` | `accounting.cash.view` | Technician cash clearing balance + per-technician outstanding cash (fee rows − remitted fees) |
+| GET | `/remittances` | `accounting.cash.view` | Paged remittances with technician + settled fees; filters `technicianId`, `status` |
+| POST | `/remittances` | `accounting.cash.remittance.record` | `{ technicianId, feeIds[], amount, currency?, method: CASH\|BANK_TRANSFER, reference?, notes? }` — fees must be COLLECTED, technician-collected, outstanding and this technician's (`FEE_NOT_OUTSTANDING` / `FEE_ALREADY_REMITTED`); amount above the selected fees' total → 400 `OVER_REMITTANCE` |
+| POST | `/remittances/:id/receive` | `accounting.cash.remittance.record` | DRAFT → RECEIVED; posts Dr cash/bank / Cr clearing 1150; `{ receivedAt?, reference? }` |
+| POST | `/remittances/:id/cancel` | `accounting.cash.remittance.record` | DRAFT → CANCELLED (nothing posted) |
+
+## Reports — `/api/accounting/reports`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/trial-balance` | `accounting.reports.view` | `?asOf` (required) — per-account debit/credit totals in base currency; sums to zero; DRAFT excluded |
+| GET | `/income-statement` | `accounting.reports.view` | `?from&to` (required) — revenue vs expense for the range |
+| GET | `/balance-sheet` | `accounting.reports.view` | `?asOf` (required) — assets = liabilities + equity (current net income folded in) |
+| GET | `/cash-flow` | `accounting.reports.view` | `?from&to` (required) — direct method from cash/bank movements only (PART 06 adds classification) |
+
+All four accept `&format=csv` for CSV export.
+
+## Administration — `/api/accounting`
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/events` | `accounting.dashboard.view` | Accounting event queue (status, source, journal link, lastError) — visible failures/pending-policy |
+| POST | `/events/:id/retry` | `accounting.journal.post` | Retry a FAILED (or queued PENDING_POLICY) event; idempotent — returns the existing journal when already posted |
+| GET | `/posting-rules` | `accounting.settings.manage` | Seeded posting rules + status (incl. PENDING_POLICY placeholders) |
+| PATCH | `/posting-rules/:id` | `accounting.settings.manage` | Update rule status/template (audited) |
+| GET/POST | `/exchange-rates` | `accounting.settings.manage` | List / upsert `{ currency, date, rate }` (unique per tenant/currency/date) |
+| GET | `/cost-centers` | `accounting.coa.view` | Cost centers + service-category links |
+| GET | `/dashboard` | `accounting.dashboard.view` | Accounting KPIs + queue summary |
+| GET/PUT | `/settings` | `accounting.settings.manage` | The `accounting` settings module (posting-date policy, auto-post flags, rounding, lock policy, …) |
+
+## Extended detail endpoints (PART 05)
+
+`GET /api/inspection-fees/:id` and `GET /api/rewards/:id` now include an
+`accounting` array per recorded accounting event:
+
+```json
+"accounting": [
+  {
+    "id": "…",
+    "eventType": "INSPECTION_FEE_COLLECTION",
+    "status": "POSTED",           // POSTED | PENDING | PENDING_POLICY | FAILED | SKIPPED_BY_RULE
+    "journalEntry": { "entryNumber": "JE-000001" } ,  // null until posted
+    "lastError": null
+  }
+]
+```
+
+## Accounting error codes (selection)
+
+`PERIOD_LOCKED`, `PERIOD_SOFT_CLOSED_OVERRIDE_REQUIRED` (override + reason
+required), `NO_FISCAL_PERIOD` (no open period covers the posting date),
+`EXCHANGE_RATE_MISSING`, `ACCOUNTING_RULE_VIOLATION` (balance/line rules),
+`OVER_REMITTANCE`, `FEE_NOT_OUTSTANDING`, `FEE_ALREADY_REMITTED`,
+`ALREADY_REVERSED`, `REVERSAL_REASON_REQUIRED`, `CONTROL_ACCOUNT_FORBIDDEN`,
+`INVALID_ACCOUNT`.

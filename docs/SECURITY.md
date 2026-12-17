@@ -93,8 +93,9 @@ the mandate; this document describes the actual implementation._
 
 - No secrets in code; `.env` is git-ignored; `.env.example` holds placeholders.
 - The packaged ZIP must never contain real credentials (Master Instructions §13).
-- API keys for AI providers (PART 05) will live server-side only, encrypted at
-  rest; the frontend will only ever reference provider metadata, never keys.
+- API keys for AI providers (integration PART) will live server-side only,
+  encrypted at rest; the frontend will only ever reference provider metadata,
+  never keys.
 - Error responses never leak stack traces or SQL (central error handler).
 
 ## Transport & headers
@@ -147,4 +148,56 @@ the mandate; this document describes the actual implementation._
   attachments (request photos, contracts) will need signed URLs when the
   Storage layer moves to S3 — documented for the relevant PART.
 - Webhook signature verification (§9) becomes relevant with the Facebook /
-  WhatsApp integrations (PART 05); the fastify raw-body handling is available.
+  WhatsApp integrations (integration PART); the fastify raw-body handling is
+  available.
+
+## Accounting (PART 05)
+
+**18 new `accounting.*` permission codes** (113 in the full catalog — 95 at
+v0.4.0 + 18), enforced server-side on every `/api/accounting/*` route:
+
+`accounting.coa.view`, `accounting.coa.manage`, `accounting.journal.view`,
+`accounting.journal.create`, `accounting.journal.post`,
+`accounting.journal.reverse`, `accounting.period.view`,
+`accounting.period.manage`, `accounting.period.lock`,
+`accounting.period.override`, `accounting.reports.view`,
+`accounting.ledger.view`, `accounting.cash.view`, `accounting.cash.manage`,
+`accounting.cash.remittance.record`, `accounting.settings.manage`,
+`accounting.dashboard.view`, `accounting.opening_balance.post` —
+see `backend/src/seed.ts` for the authoritative list.
+
+New seeded **ACCOUNTANT** system role (upsert-only seeding; a re-run of the
+seed resets SUPER_ADMIN to the full catalog and never removes permissions it
+previously granted to other roles).
+
+| Permission | SUPER_ADMIN | ADMIN | ACCOUNTANT |
+|---|---|---|---|
+| `coa.view` / `journal.view` / `period.view` / `reports.view` / `ledger.view` / `cash.view` / `dashboard.view` | ✔ | ✔ | ✔ |
+| `journal.create` / `journal.post` / `journal.reverse` | ✔ | ✔ (create/post) | ✔ |
+| `cash.manage` / `cash.remittance.record` / `period.manage` | ✔ | ✔ | ✔ (cash.manage/remittance.record) |
+| `coa.manage` / `settings.manage` / `period.lock` / `period.override` / `opening_balance.post` | ✔ | — | — |
+
+In words: ADMIN gets view/post/reports/ledger/cash; ACCOUNTANT gets journal
+create/post/reverse plus reports/ledger/cash; CoA management, accounting
+settings, period locking/override and the opening-balance journal stay with
+SUPER_ADMIN.
+
+Additional PART 05 controls:
+
+- **Money as strings + Zod on every accounting route** — amounts are
+  decimal-string validated (`Decimal(14,2)`, rates `Decimal(18,8)`) and
+  parsed to `Prisma.Decimal`; no floating-point arithmetic anywhere in the
+  accounting path.
+- **DB-level immutability as defence in depth** — service-level guards are
+  backed by database triggers: POSTED/REVERSED entries and their lines reject
+  UPDATE/DELETE (the sole sanctioned change is the status transition
+  POSTED→REVERSED by the reversal routine), lines only reference ACTIVE
+  postable same-tenant accounts, and `(tenantId, idempotencyKey)` is unique
+  so duplicate posting is impossible even under direct SQL.
+- **The event queue never drops silently** — every business change writes its
+  `AccountingEvent` row in the same transaction; processing failures land in
+  the FAILED queue with `lastError` and are retryable; PENDING_POLICY events
+  stay visibly queued.
+- **Cross-tenant isolation verified by dedicated tests** (accounting-security
+  suite): two tenants, empty lists, 404 on foreign ids, foreign references
+  rejected — every accounting table is tenant-scoped.

@@ -1,6 +1,6 @@
 # DATABASE SCHEMA — OOS Maintenance ERP
 
-_Part 01 (Foundation) + Part 02 (Master Data). Source of truth:
+_Part 01 (Foundation) + Part 02 (Master Data) + Part 05 (Accounting Engine). Source of truth:
 `database/schema/schema.prisma` → migrations in `database/migrations/`._
 
 > Correction (PART 02 review, issue A): PART 01 shipped **11 business
@@ -181,12 +181,98 @@ except for unreferenced catalog rows.
 `SupplierType`, `SupplierStatus`, `ServiceStatus`, `ItemType`, `ItemStatus`,
 `AttachmentEntityType`.
 
+## PART 05 — Accounting tables (migration `20261218100000_part05_accounting`)
+
+All tables below carry `tenantId` (FK → `tenants`). Money is `Decimal(14,2)`
+(rates `Decimal(18,8)`), stored UTC, amounts travel as strings on the wire.
+Deletion of posted accounting records is impossible — immutability is enforced
+by database triggers (see DATABASE_CHANGES.md, PART 05).
+
+### accounts
+- `code` unique per tenant; `type` ASSET|LIABILITY|EQUITY|REVENUE|EXPENSE;
+  `parentId` self-FK (hierarchy, parents non-postable); nameEn/nameAr;
+  status ACTIVE|INACTIVE; flags `isPostable`, `isCash`, `isBank`, `isControl`,
+  `isManual`.
+- Seeded template codes 1000..5450 (clearing 1150, AR 1200, AP-Suppliers
+  2110, Technician Payable 2120, Output VAT 2200, Input VAT 1300, Retained
+  Earnings 3200, Inspection Fee Revenue 4110, Technician Incentives Expense
+  5200, FX Gains 4900 / FX Losses 5450) — full list in ACCOUNTING_RULES.md §3.
+- `code`/`type`/`parent` immutable once journal history exists (trigger);
+  accounts in use are deactivated, never deleted.
+
+### fiscal_years / fiscal_periods
+- FiscalYear: `label` unique per tenant, inclusive `startDate`/`endDate`.
+- FiscalPeriod: FK `yearId`, `sequence` (unique per year), inclusive dates,
+  status OPEN|SOFT_CLOSED|LOCKED|CLOSED, `reopenCount`.
+- Overlapping years/periods per tenant are rejected by triggers; calendar-year
+  monthly periods (Q1).
+
+### journal_entries / journal_lines
+- JournalEntry: `entryNumber` unique per tenant (JE sequence, 6 digits);
+  FK `periodId`; `entryDate`; status DRAFT|POSTED|REVERSED; `sourceType` +
+  `sourceId` + `sourceNumber`; `currency` + `exchangeRate`; `idempotencyKey`
+  unique per tenant (duplicate posting impossible at DB level); `reversalOfId`
+  self-FK unique (one reversal per original); totals and base totals.
+- JournalLine: FK `entryId`, `lineNo` (unique per entry), FK `accountId`,
+  `debit`/`credit` + `baseDebit`/`baseCredit` (non-negative, debit XOR
+  credit), `fxRate`, description, optional analysis dimensions (customer,
+  technician, supplier, property, service category, quotation) + `costCenterId`.
+- Immutability triggers on POSTED/REVERSED entries and their lines; line
+  account check (ACTIVE postable same-tenant accounts only).
+
+### posting_rules / exchange_rates / cost_centers (+ links)
+- PostingRule: `code` unique per tenant, `eventType`, status
+  ACTIVE|INACTIVE|PENDING_POLICY, `template` JSON, `effectiveFrom/To`.
+- ExchangeRate: unique (tenant, currency, date).
+- CostCenter: `code` unique per tenant, type SERVICE_CATEGORY|COMPOUND,
+  self-FK `parentId`; CostCenterLink: unique (tenant, serviceCategoryId) →
+  cost center (one per seeded category).
+
+### accounting_events (the outbox)
+- Unique (tenant, eventType, sourceId); status
+  PENDING|POSTED|PENDING_POLICY|FAILED|SKIPPED_BY_RULE; `payload` JSON;
+  FK `journalEntryId`; `lastError`.
+- Written **in the same transaction** as the business change, processed after
+  commit; FAILED events are retryable — never silently dropped.
+
+### cash_bank_accounts
+- `kind` CASH|BANK (the spec's BankAccount + CashAccount unified with a
+  discriminator — documented decision), name, FK `accountId` (1101/1110),
+  currency.
+
+### technician_cash_remittances (+ fee links)
+- `remittanceNumber` (REM sequence), FK `technicianId`, method
+  CASH|BANK_TRANSFER, amount, status DRAFT|RECEIVED|CANCELLED, `journalEntryId`.
+- TechnicianCashRemittanceFee: PK-pair (remittance, fee) — remits outstanding
+  fees of the same technician only (over-remittance and cross-technician
+  remittance rejected).
+
+### customer / supplier / technician open items
+- Party FK + `originType`, amount, status OPEN|SETTLED, optional document
+  references. TechnicianOpenItem rows are created when approved rewards post
+  (origin `TECHNICIAN_REWARD`); customer/supplier open-item tables exist with
+  aging endpoints but hold no rows until PART 06 documents exist.
+
+### Additive columns
+- `inspection_fees.journalEntryId` (unique) — posted collection entry link.
+- `technician_rewards.journalEntryId` (unique) — posted incentive/deduction
+  entry link.
+
+## Enums summary (PART 05)
+`AccountType`, `AccountStatus`, `NormalSide`, `FiscalYearStatus`,
+`PeriodStatus`, `JournalEntryStatus`, `JournalSourceType`,
+`PostingRuleStatus`, `CostCenterType`, `AccountingEventStatus`,
+`CashAccountKind`, `RemittanceMethod`, `RemittanceStatus`, `OpenItemStatus`.
+
 ## Migrations
 
 | Migration | Contents |
 |---|---|
 | `20261217085217_init` | All PART 01 tables, enums, constraints and indexes |
 | `20261217094449_part02_master_data` | All PART 02 tables (21 models), enums, FKs, unique constraints and indexes |
+| `20261217105106_part03_operations` | PART 03 operational tables, enums, attachment category |
+| `20261217130000_part04_commercial` | PART 04 commercial tables, enums, constraints |
+| `20261218100000_part05_accounting` | PART 05 accounting tables (15), two additive columns, CHECK constraints and immutability/overlap triggers |
 
 Apply with `npm run db:migrate` (production: `prisma migrate deploy`).
 Breaking changes require a new reviewed migration — never edit an applied one.

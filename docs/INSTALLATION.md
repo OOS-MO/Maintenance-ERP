@@ -19,8 +19,9 @@ _Part 01 (Foundation)._
 
 ```bash
 # 1. Install dependencies (backend and frontend are independent packages)
-cd backend  && npm install
-cd ../frontend && npm install
+#    npm ci reproduces the lockfile exactly; npm install works as well
+cd backend  && npm ci
+cd ../frontend && npm ci
 cd ..
 
 # 2. Environment configuration
@@ -67,6 +68,21 @@ The suite is self-contained: it starts a dedicated embedded PostgreSQL on
 port 54330, applies migrations, seeds test fixtures, runs all tests and stops
 the database. It requires no running dev server and does not touch the dev
 database.
+
+## PART 05 (Accounting) notes
+
+- No extra steps: the accounting engine arrives with migration
+  `20261218100000_part05_accounting` (applied by `npm run db:migrate`) and is
+  seeded by the **standard** `npm run db:seed` — the chart-of-accounts
+  template, posting rules, cost centers, cash/bank accounts, the `JOURNAL`/`JE`
+  and `REMITTANCE`/`REM` sequences, the 18 `accounting.*` permissions and the
+  ACCOUNTANT system role are all idempotent upserts (re-running the seed
+  creates nothing new).
+- Accounting behavior is configured in Settings → Accounting (the `accounting`
+  settings module: posting-date policy, auto-post flags, rounding, lock
+  policy) — editable with the `accounting.settings.manage` permission.
+- Before posting journals, create at least one fiscal year (Accounting →
+  Fiscal Periods); postings resolve their fiscal period from the posting date.
 
 ## Troubleshooting
 

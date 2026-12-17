@@ -1,6 +1,7 @@
 # USER GUIDE — OOS Maintenance ERP
 
-_Part 01 (Foundation) — for system administrators._
+_Part 01 (Foundation) — for system administrators. Accounting (PART 05)
+walkthrough below._
 
 ## Signing in
 
@@ -67,3 +68,48 @@ before/after JSON of each change. Entries can never be edited or deleted.
 - Your session refreshes automatically; after 7 days (default) you sign in again.
 - Changing your password signs out every other device.
 - Everything you change is recorded with your name, timestamp and IP address.
+
+## Accounting (PART 05)
+
+A day in the life of the accounting ledger — every step below is a real
+database posting; nothing is mocked.
+
+1. **Create a fiscal year** (Accounting → Fiscal Periods): enter the year
+   range; twelve monthly periods are created automatically. Nothing can post
+   without a period covering the posting date.
+2. **Look at the chart of accounts** (Accounting → Chart of Accounts): the
+   seeded template (1000..5450) — cash 1101, bank 1110, technician cash
+   clearing 1150, revenue 4110, technician incentives expense 5200, and so
+   on. Control accounts (clearing, AR/AP, technician payable) are system-only;
+   account codes, types and parents never change once history exists.
+3. **Record a fee collection** (Inspection Fees): when a technician collects
+   an inspection fee, the system posts automatically — Dr Technician Cash
+   Clearing / Cr Inspection Fee Revenue. Open the fee's detail page and check
+   the "Accounting" panel: the event is POSTED and linked to its journal
+   entry number.
+4. **See the journal** (Accounting → Journal Entries): the auto-posted entry
+   appears with its number, period, source document and balanced debit/credit
+   lines. You can also create manual journals here (with a live balancing
+   check), keep them as drafts, post, and reverse posted entries — a reversal
+   needs a reason and creates a mirrored entry; posted entries are never
+   edited.
+5. **Record a remittance** (Accounting → Cash & Clearing): pick the
+   technician's outstanding collected fees, enter the amount and method —
+   when you mark it received the system posts Dr Cash/Bank / Cr Clearing and
+   the technician's outstanding balance drops. The system refuses to remit
+   more than the technician holds, or another technician's fees.
+6. **Check the clearing balance**: the clearing account balance always equals
+   technician-collected fees minus received remittances — the Cash & Clearing
+   page and the reconciliation endpoint assert this continuously.
+7. **Run reports** (Accounting → Reports): trial balance, income statement,
+   balance sheet and cash flow, each with a CSV export for Excel. Posted
+   entries only — drafts never appear.
+8. **Close the books** (Accounting → Fiscal Periods): soft-close a period
+   when work is winding down, lock it at month end (locking needs a reason),
+   and preview the year-end close before running it — revenue and expense
+   are zeroed into Retained Earnings by one explicit closing entry.
+9. **Watch the events queue** (Accounting → Events): every accounting event
+   and its status (POSTED / PENDING_POLICY / FAILED / SKIPPED_BY_RULE) is
+   visible; failures can be retried from here and are never dropped
+   silently. Pending-policy events (e.g. the technician job share decision)
+   queue visibly until the owner decides.

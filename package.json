@@ -1,6 +1,6 @@
 {
   "name": "oos-maintenance-erp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "OOS Maintenance ERP - Enterprise Maintenance Management & Financial ERP (Gouna Maintenance Project - Egypt)",
   "engines": {

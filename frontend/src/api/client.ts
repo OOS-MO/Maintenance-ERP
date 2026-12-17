@@ -111,6 +111,33 @@ export function fileContentId(contentPath: string | null | undefined): string | 
 }
 
 /**
+ * PART 05: authenticated file download (report CSV exports). Fetches the
+ * blob with the Bearer token and triggers a browser download through a
+ * temporary <a download> + object URL.
+ */
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+  const headers = new Headers();
+  if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
+  const res = await fetch(path, { headers, credentials: "include" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const err = (body as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(res.status, err?.code ?? "DOWNLOAD_FAILED", err?.message ?? "Download failed");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  a.download = match?.[1] ?? fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
  * Generic authenticated multipart upload (PART 02: used for
  * /api/attachments/:entityType/:entityId and /api/files/upload).
  */

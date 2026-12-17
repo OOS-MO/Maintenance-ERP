@@ -1,7 +1,8 @@
 # BUSINESS RULES — OOS Maintenance ERP
 
 _Part 01 (Foundation) + Part 02 (Master Data) rules. Accounting rules live
-in ACCOUNTING_RULES.md (PART 04) and will never be invented here._
+in ACCOUNTING_RULES.md and POSTING_RULES.md (PART 05) and will never be
+invented here — this section only summarizes them._
 
 ## Identity & access
 
@@ -136,3 +137,47 @@ in ACCOUNTING_RULES.md (PART 04) and will never be invented here._
     acceptance criteria are met; the phase report is written afterwards.
 38. Database changes always arrive as reviewed Prisma migrations — applied
     migrations are never edited.
+
+## Accounting (PART 05) — summary (full detail: ACCOUNTING_RULES.md)
+
+39. **Every POSTED journal entry balances** in the transaction currency AND in
+    base currency (EGP) — enforced by the posting service and a database CHECK.
+40. **Recognition policy (Q3):** inspection-fee revenue is recognized at
+    collection — company-collected fees debit cash (1101); technician-collected
+    fees debit the Technician Cash Clearing account (1150); both credit
+    Inspection Fee Revenue (4110). Pre-collection waivers post nothing
+    (SKIPPED_BY_RULE); post-collection waive/cancel produce mirrored reversal
+    entries; fees deducted into a quotation keep their recognized revenue
+    (no reversal). Approved technician incentives/deductions post at approval
+    (Dr 5200 / Cr 2120, mirrored for deductions). Remittances post on receipt
+    (Dr cash or bank / Cr 1150). Quotation approval / WO completion posts
+    nothing (Q2 — accrual starts at invoice, PART 06).
+41. **The technician job share (Q4) is PENDING_POLICY by the owner's explicit
+    decision:** rule `TECHNICIAN_JOB_SHARE` is seeded disabled, events are
+    queued and nothing is posted; enabling later follows the documented
+    reversal + repost procedure (POSTING_RULES.md).
+42. **Clearing invariant:** the 1150 balance must always equal
+    (technician-collected fees) − (received remittances); asserted by the
+    reconciliation endpoint and tests. It is company cash held by technicians —
+    an asset control account, not a technician payable.
+43. **Remittance validation:** only this technician's COLLECTED,
+    technician-collected, outstanding fees may be remitted
+    (`FEE_NOT_OUTSTANDING`, `FEE_ALREADY_REMITTED`); the amount may not exceed
+    the selected fees' total (`OVER_REMITTANCE`); over-remittance and
+    cross-technician remittance are rejected inside an advisory-locked
+    transaction.
+44. **Immutability and correction:** POSTED entries and their lines are never
+    edited or deleted — database triggers reject UPDATE/DELETE (the single
+    sanctioned change is the status transition POSTED→REVERSED by the reversal
+    routine). A correction is a full or partial reversal (mirrored lines,
+    mandatory reason, one reversal per original) or a new adjustment entry.
+45. **Period control:** posting into a LOCKED period is rejected (sole
+    exception: the opening-balance journal, Q7); SOFT_CLOSED requires the
+    override permission plus a mandatory reason; corrections require a posting
+    date in an open period.
+46. **Idempotency:** every posting action owns an idempotency key; a unique
+    `(tenantId, idempotencyKey)` index makes duplicate posting impossible at
+    the database level — a retried posting returns the existing entry.
+47. **Event queue:** business mutations write their AccountingEvent row in the
+    same transaction (outbox); failures are FAILED + retryable and are never
+    silently dropped.

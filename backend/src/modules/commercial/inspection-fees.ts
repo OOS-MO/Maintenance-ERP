@@ -30,6 +30,9 @@ import { allocateDocumentNumber } from "../../services/numbering.js";
 import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../services/list-query.js";
 import type { Page } from "../../types.js";
 import { assertInspectionFee, lockTenantKey, resolveFeeAmount } from "./shared.js";
+import { recordEvent, processEvent } from "../accounting/engine.js";
+import { auditSkippedEvent } from "../accounting/handlers.js";
+import { getAccountingSettings } from "../../services/settings.js";
 
 const feeCreateSchema = z.object({
   serviceRequestId: z.string().optional(),
@@ -126,7 +129,14 @@ export default async function inspectionFeeRoutes(app: FastifyInstance) {
       },
     });
     if (!fee) throw new AppError(404, "NOT_FOUND", "Inspection fee not found");
-    return fee;
+    // PART 05: accounting section (POSTED / PENDING_POLICY / FAILED /
+    // SKIPPED_BY_RULE) for the fee detail panel
+    const events = await app.prisma.accountingEvent.findMany({
+      where: { tenantId: req.user!.tenantId, sourceType: "InspectionFee", sourceId: fee.id },
+      orderBy: { createdAt: "asc" },
+      include: { journalEntry: { select: { id: true, entryNumber: true, status: true, entryDate: true } } },
+    });
+    return { ...fee, accounting: events.map((e) => ({ id: e.id, eventType: e.eventType, status: e.status, journalEntry: e.journalEntry ? { id: e.journalEntry.id, entryNumber: e.journalEntry.entryNumber, status: e.journalEntry.status } : null, lastError: e.lastError })) };
   });
 
   // ---------------- Create ----------------
@@ -267,17 +277,38 @@ export default async function inspectionFeeRoutes(app: FastifyInstance) {
       if (!technician) throw new AppError(400, "INVALID_REFERENCE", "Technician does not exist or is not ACTIVE in this tenant");
     }
 
-    const fee = await app.prisma.inspectionFee.update({
-      where: { id: before.id },
-      data: {
-        status: "COLLECTED",
-        collectedBy: body.collectedBy,
-        technicianId: body.collectedBy === "TECHNICIAN" ? body.technicianId! : null,
-        collectionReference: body.collectionReference || null,
-        collectedAt: body.collectedAt ?? new Date(),
-        updatedBy: req.user!.id,
-      },
+    const settings = await getAccountingSettings(app, tenantId);
+    const eventType = body.collectedBy === "TECHNICIAN" ? "INSPECTION_FEE_TECHNICIAN_COLLECTION" : "INSPECTION_FEE_COMPANY_COLLECTION";
+    const { fee, eventId } = await app.prisma.$transaction(async (tx) => {
+      const fee = await tx.inspectionFee.update({
+        where: { id: before.id },
+        data: {
+          status: "COLLECTED",
+          collectedBy: body.collectedBy,
+          technicianId: body.collectedBy === "TECHNICIAN" ? body.technicianId! : null,
+          collectionReference: body.collectionReference || null,
+          collectedAt: body.collectedAt ?? new Date(),
+          updatedBy: req.user!.id,
+        },
+      });
+      // PART 05 (Q3): the accounting event is recorded in the SAME
+      // transaction as the business change (outbox pattern).
+      const eventId = await recordEvent(tx, {
+        tenantId,
+        eventType,
+        sourceType: "InspectionFee",
+        sourceId: fee.id,
+        sourceNumber: fee.feeNumber,
+        payload: { userId: req.user!.id },
+        initialStatus: settings.autoPost.inspectionFees ? "PENDING" : "PENDING",
+      });
+      return { fee, eventId };
     });
+    // processed immediately after commit when auto-post is enabled
+    // (Settings > Accounting; disabled -> visible PENDING queue, retryable)
+    if (settings.autoPost.inspectionFees) {
+      await processEvent(app, tenantId, eventId);
+    }
 
     await writeAudit(app, {
       tenantId,
@@ -310,10 +341,42 @@ export default async function inspectionFeeRoutes(app: FastifyInstance) {
       throw new AppError(409, "FEE_NOT_WAIVABLE", `Only PENDING or COLLECTED fees can be waived (current: ${before.status})`);
     }
 
-    const fee = await app.prisma.inspectionFee.update({
-      where: { id: before.id },
-      data: { status: "WAIVED", waivedReason: body.reason, waivedBy: req.user!.id, updatedBy: req.user!.id },
+    const wasCollected = before.status === "COLLECTED";
+    const { fee, eventId } = await app.prisma.$transaction(async (tx) => {
+      const fee = await tx.inspectionFee.update({
+        where: { id: before.id },
+        data: { status: "WAIVED", waivedReason: body.reason, waivedBy: req.user!.id, updatedBy: req.user!.id },
+      });
+      let eventId: string;
+      if (wasCollected) {
+        // Q3: waived = no revenue. The collection posting is undone by a
+        // mirrored REVERSAL entry (posted entries are never edited).
+        eventId = await recordEvent(tx, {
+          tenantId,
+          eventType: "INSPECTION_FEE_WAIVER_REVERSAL",
+          sourceType: "InspectionFee",
+          sourceId: fee.id,
+          sourceNumber: fee.feeNumber,
+          payload: { userId: req.user!.id, reason: body.reason },
+        });
+      } else {
+        // waived before any posting: no posting, event SKIPPED_BY_RULE
+        eventId = await recordEvent(tx, {
+          tenantId,
+          eventType: "INSPECTION_FEE_WAIVED",
+          sourceType: "InspectionFee",
+          sourceId: fee.id,
+          sourceNumber: fee.feeNumber,
+          payload: { userId: req.user!.id, reason: body.reason },
+          initialStatus: "SKIPPED_BY_RULE",
+        });
+        await auditSkippedEvent(tx, tenantId, req.user!.id, "INSPECTION_FEE_WAIVED", fee.id, `Fee waived before collection: ${body.reason}`);
+      }
+      return { fee, eventId };
     });
+    if (wasCollected) {
+      await processEvent(app, tenantId, eventId);
+    }
 
     await writeAudit(app, {
       tenantId,
@@ -339,10 +402,29 @@ export default async function inspectionFeeRoutes(app: FastifyInstance) {
       throw new AppError(409, "FEE_DEDUCTED", "A deducted fee cannot be cancelled - it is part of an approved quotation");
     }
 
-    const fee = await app.prisma.inspectionFee.update({
-      where: { id: before.id },
-      data: { status: "CANCELLED", notes: body.reason, updatedBy: req.user!.id },
+    const wasCollected = before.status === "COLLECTED";
+    const { fee, eventId } = await app.prisma.$transaction(async (tx) => {
+      const fee = await tx.inspectionFee.update({
+        where: { id: before.id },
+        data: { status: "CANCELLED", notes: body.reason, updatedBy: req.user!.id },
+      });
+      let eventId: string | null = null;
+      if (wasCollected) {
+        // collection undone -> mirrored reversal (ACCOUNTING_RULES.md §2)
+        eventId = await recordEvent(tx, {
+          tenantId,
+          eventType: "INSPECTION_FEE_CANCEL_REVERSAL",
+          sourceType: "InspectionFee",
+          sourceId: fee.id,
+          sourceNumber: fee.feeNumber,
+          payload: { userId: req.user!.id, reason: body.reason },
+        });
+      }
+      return { fee, eventId };
     });
+    if (wasCollected && eventId) {
+      await processEvent(app, tenantId, eventId);
+    }
 
     await writeAudit(app, {
       tenantId,

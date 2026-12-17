@@ -126,6 +126,50 @@ export const pricingModuleSchema = z.object({
   billing: pricingBillingSchema,
 });
 
+// ---------- PART 05 - accounting settings module ----------
+// Confirmed policy answers (docs/ACCOUNTING_POLICY_QUESTIONS.md, 2026-12-18):
+// Q1 calendar-year monthly periods; Q3 fee revenue at collection;
+// Q6 auto-post approved rewards; Q10 HALF_UP to 2dp. Everything here is
+// configuration, never code.
+
+export const accountingSettingsSchema = z.object({
+  fiscalYearStart: z.string().regex(/^\d{2}-\d{2}$/, "MM-DD (e.g. 01-01)"),
+  periodLength: z.enum(["MONTH"]),
+  postingDatePolicy: z.enum(["SOURCE_DATE", "PERIOD_END", "MANUAL"]),
+  rounding: z.enum(["HALF_UP", "HALF_EVEN", "DOWN"]),
+  autoPost: z.object({
+    inspectionFees: z.boolean(),
+    technicianRewards: z.boolean(),
+    remittances: z.boolean(),
+  }),
+  // lock policy: allow posting into SOFT_CLOSED periods with the
+  // accounting.period.override permission + reason (Q8 default)
+  lockPolicy: z.enum(["OVERRIDE_ALLOWED", "STRICT"]),
+  defaultCostCenterType: z.enum(["SERVICE_CATEGORY", "COMPOUND", "OTHER"]),
+});
+
+export type AccountingSettings = z.infer<typeof accountingSettingsSchema>;
+
+export const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettings = {
+  fiscalYearStart: "01-01",
+  periodLength: "MONTH",
+  postingDatePolicy: "SOURCE_DATE",
+  rounding: "HALF_UP",
+  autoPost: { inspectionFees: true, technicianRewards: true, remittances: true },
+  lockPolicy: "OVERRIDE_ALLOWED",
+  defaultCostCenterType: "SERVICE_CATEGORY",
+};
+
+export async function getAccountingSettings(app: FastifyInstance, tenantId: string): Promise<AccountingSettings> {
+  const raw = await getModuleSettings(app, tenantId, "accounting");
+  if (Object.keys(raw).length === 0) return DEFAULT_ACCOUNTING_SETTINGS; // documented fallback (isolated tenants)
+  const parsed = accountingSettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Accounting settings are invalid - re-run the seed or fix Settings > Accounting");
+  }
+  return parsed.data;
+}
+
 export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   company: companySchema as unknown as z.ZodType<Record<string, unknown>>,
   branding: brandingSchema as unknown as z.ZodType<Record<string, unknown>>,
@@ -136,6 +180,8 @@ export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> =
   localization: localizationSchema as unknown as z.ZodType<Record<string, unknown>>,
   // PART 04 - pricing (§10)
   pricing: pricingModuleSchema as unknown as z.ZodType<Record<string, unknown>>,
+  // PART 05 - accounting
+  accounting: accountingSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
 };
 
 export type AuthSettings = z.infer<typeof authSettingsSchema>;

@@ -1,4 +1,8 @@
-# ERD — OOS Maintenance ERP (PART 01 + PART 02)
+# ERD — OOS Maintenance ERP
+
+_PART 01 (Foundation) + Part 02 (Master Data) + PART 04 (commercial) +
+PART 05 (accounting) additions. PART 03 operational tables are documented in
+DATABASE_SCHEMA.md / DATABASE_CHANGES.md._
 
 ```mermaid
 erDiagram
@@ -388,3 +392,187 @@ Notes:
 - `WORK_ORDER` gains `quotationId` (unique), `executedWithoutApproval`,
   `supplementalRequired` (commercial gates, PART 04 §10).
 - New sequence: `INF` (inspection fees) alongside the existing QUO/SR/INSP/WO.
+
+---
+
+# PART 05 additions — accounting engine
+
+```mermaid
+erDiagram
+    TENANT ||--o{ ACCOUNT : "has"
+    ACCOUNT |o--o{ ACCOUNT : "parent of (self-hierarchy)"
+    TENANT ||--o{ FISCAL_YEAR : "has"
+    FISCAL_YEAR ||--o{ FISCAL_PERIOD : "contains (monthly)"
+    FISCAL_PERIOD ||--o{ JOURNAL_ENTRY : "posts in"
+    JOURNAL_ENTRY ||--o{ JOURNAL_LINE : "has"
+    ACCOUNT ||--o{ JOURNAL_LINE : "debited / credited by"
+    JOURNAL_ENTRY |o--o{ JOURNAL_ENTRY : "reverses (reversalOf, unique)"
+    ACCOUNTING_EVENT ||--o| JOURNAL_ENTRY : "produces (nullable while pending)"
+    TENANT ||--o{ ACCOUNTING_EVENT : "has"
+    TENANT ||--o{ POSTING_RULE : "has"
+    TENANT ||--o{ EXCHANGE_RATE : "has"
+    TENANT ||--o{ COST_CENTER : "has"
+    COST_CENTER |o--o{ COST_CENTER : "parent of"
+    SERVICE_CATEGORY ||--o| COST_CENTER_LINK : "linked by (unique per tenant)"
+    COST_CENTER ||--o{ COST_CENTER_LINK : "referenced by"
+    COST_CENTER |o--o{ JOURNAL_LINE : "dimension on"
+    TENANT ||--o{ CASH_BANK_ACCOUNT : "has"
+    ACCOUNT ||--o| CASH_BANK_ACCOUNT : "backed by (1101/1110)"
+    TENANT ||--o{ TECHNICIAN_CASH_REMITTANCE : "has"
+    TECHNICIAN ||--o{ TECHNICIAN_CASH_REMITTANCE : "remits"
+    TECHNICIAN_CASH_REMITTANCE ||--o{ TECHNICIAN_CASH_REMITTANCE_FEE : "settles"
+    INSPECTION_FEE ||--o{ TECHNICIAN_CASH_REMITTANCE_FEE : "remitted as"
+    JOURNAL_ENTRY ||--o| TECHNICIAN_CASH_REMITTANCE : "posted on receive"
+    CUSTOMER ||--o{ CUSTOMER_OPEN_ITEM : "owes"
+    SUPPLIER ||--o{ SUPPLIER_OPEN_ITEM : "owed to"
+    TECHNICIAN ||--o{ TECHNICIAN_OPEN_ITEM : "payable to (rewards)"
+    INSPECTION_FEE |o--o| JOURNAL_ENTRY : "posted collection (unique link)"
+    TECHNICIAN_REWARD |o--o| JOURNAL_ENTRY : "posted incentive/deduction (unique link)"
+
+    ACCOUNT {
+        string id PK
+        string tenantId FK
+        string code UK_per_tenant
+        enum type
+        string parentId FK "self"
+        enum status
+        boolean isPostable
+        boolean isCash
+        boolean isBank
+        boolean isControl
+    }
+    FISCAL_YEAR {
+        string id PK
+        string tenantId FK
+        string label UK_per_tenant
+        datetime startDate
+        datetime endDate
+        enum status
+    }
+    FISCAL_PERIOD {
+        string id PK
+        string tenantId FK
+        string yearId FK
+        int sequence
+        datetime startDate
+        datetime endDate
+        enum status "OPEN SOFT_CLOSED LOCKED CLOSED"
+        int reopenCount
+    }
+    JOURNAL_ENTRY {
+        string id PK
+        string tenantId FK
+        string entryNumber UK_per_tenant
+        string periodId FK
+        datetime entryDate
+        enum status "DRAFT POSTED REVERSED"
+        enum sourceType
+        string sourceId
+        string sourceNumber
+        string currency
+        decimal exchangeRate
+        string idempotencyKey UK_per_tenant
+        string reversalOfId FK "self, unique"
+        decimal totalDebit
+        decimal baseTotalDebit
+    }
+    JOURNAL_LINE {
+        string id PK
+        string tenantId FK
+        string entryId FK
+        int lineNo
+        string accountId FK
+        decimal debit
+        decimal credit
+        decimal baseDebit
+        decimal baseCredit
+        string costCenterId FK
+        string customerId FK
+        string technicianId FK
+        string supplierId FK
+        string quotationId FK
+    }
+    ACCOUNTING_EVENT {
+        string id PK
+        string tenantId FK
+        enum eventType
+        string sourceId
+        enum status "PENDING POSTED PENDING_POLICY FAILED SKIPPED_BY_RULE"
+        json payload
+        string journalEntryId FK
+        string lastError
+    }
+    POSTING_RULE {
+        string id PK
+        string tenantId FK
+        string code UK_per_tenant
+        enum eventType
+        enum status "ACTIVE INACTIVE PENDING_POLICY"
+        json template
+    }
+    EXCHANGE_RATE {
+        string id PK
+        string tenantId FK
+        string currency
+        datetime date
+        decimal rate
+    }
+    CASH_BANK_ACCOUNT {
+        string id PK
+        string tenantId FK
+        enum kind "CASH BANK"
+        string accountId FK
+        string name
+        string currency
+    }
+    TECHNICIAN_CASH_REMITTANCE {
+        string id PK
+        string tenantId FK
+        string remittanceNumber UK_per_tenant
+        string technicianId FK
+        enum method "CASH BANK_TRANSFER"
+        decimal amount
+        enum status "DRAFT RECEIVED CANCELLED"
+        string journalEntryId FK
+    }
+    TECHNICIAN_CASH_REMITTANCE_FEE {
+        string remittanceId PK_FK
+        string feeId PK_FK
+    }
+    CUSTOMER_OPEN_ITEM {
+        string id PK
+        string tenantId FK
+        string customerId FK
+        enum originType
+        decimal amount
+        enum status "OPEN SETTLED"
+    }
+    TECHNICIAN_OPEN_ITEM {
+        string id PK
+        string tenantId FK
+        string technicianId FK
+        enum originType "TECHNICIAN_REWARD"
+        decimal amount
+        enum status
+    }
+```
+
+Notes:
+- `ACCOUNT` — seeded template codes 1000..5450; control accounts (1150
+  Technician Cash Clearing, 1200 AR, 2110 AP-Suppliers, 2120 Technician
+  Payable) are excluded from manual journal entry; `code`/`type`/`parent`
+  immutable once journal history exists (DB trigger).
+- `JOURNAL_ENTRY` — POSTED entries balance in transaction AND base currency
+  (CHECK); POSTED/REVERSED rows and their lines are immutable (triggers); the
+  sole sanctioned change is the status transition POSTED→REVERSED performed
+  by the reversal routine; `(tenantId, idempotencyKey)` unique.
+- `ACCOUNTING_EVENT` — unique `(tenantId, eventType, sourceId)`; the row is
+  written in the same transaction as the business change (outbox), processed
+  after commit; FAILED events are retryable, never silently dropped.
+- `TECHNICIAN_CASH_REMITTANCE_FEE` — PK-pair rows (omitted from the attribute
+  block); only outstanding, non-remitted fees of the same technician are
+  accepted (over-remittance rejected).
+- `CUSTOMER_OPEN_ITEM` / `SUPPLIER_OPEN_ITEM` exist with aging endpoints but
+  hold no rows in PART 05 (no AR/AP documents until PART 06).
+- Full column-level documentation lives in `DATABASE_SCHEMA.md`; the Prisma
+  schema is the source of truth.
