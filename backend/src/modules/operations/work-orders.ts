@@ -156,6 +156,25 @@ const WO_DETAIL_INCLUDE = {
   verifications: {
     orderBy: { verifiedAt: "desc" as const },
   },
+  // PART 04 - commercial panel (§9): the linked quotation + approval
+  // evidence + revision history; addendum (supplemental) quotations
+  quotation: {
+    select: {
+      id: true, quotationNumber: true, revision: true, status: true,
+      currency: true, grandTotal: true, validUntil: true,
+      decisionChannel: true, decisionContactName: true, customerDecisionAt: true,
+      decisionEvidenceFileId: true, decisionRecordedBy: true, warrantyDays: true,
+      internalApprovalRequired: true,
+    },
+  },
+  quotations: {
+    orderBy: { revision: "desc" as const },
+    select: { id: true, revision: true, status: true, grandTotal: true, currency: true, createdAt: true },
+  },
+  addendumQuotations: {
+    orderBy: { createdAt: "desc" as const },
+    select: { id: true, quotationNumber: true, revision: true, status: true, grandTotal: true, currency: true, customerDecisionAt: true },
+  },
 } satisfies Prisma.WorkOrderInclude;
 
 export default async function workOrderRoutes(app: FastifyInstance) {
@@ -203,6 +222,8 @@ export default async function workOrderRoutes(app: FastifyInstance) {
           serviceRequest: { select: { id: true, requestNumber: true } },
           primaryTechnician: { select: { id: true, code: true, fullName: true } },
           coordinator: { select: { id: true, fullName: true } },
+          // PART 04: gate visibility (status only - totals stay behind quotations.view)
+          quotation: { select: { id: true, status: true, quotationNumber: true, revision: true } },
         },
         orderBy: buildOrderBy(q, SORTABLE),
         ...pageWindow(q),

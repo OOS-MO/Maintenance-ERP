@@ -15,7 +15,9 @@ import { z } from "zod";
 import { AppError } from "../../plugins/errors.js";
 import { writeAudit, requestMeta } from "../../services/audit.js";
 import { parseBody } from "../../services/list-query.js";
+import { getPricingSettings } from "../../services/settings.js";
 import { assertWorkOrder, localDayRange, getCompanyTimezone, lockTechnician } from "./shared.js";
+import { findBillableQuotation } from "../commercial/shared.js";
 import { computeDayAvailability } from "../technicians/availability.js";
 import { addDays, startOfDay } from "../technicians/shared.js";
 
@@ -157,6 +159,33 @@ export default async function schedulingRoutes(app: FastifyInstance) {
 
     if (!["ASSIGNED", "SCHEDULED", "ACCEPTED_BY_TECHNICIAN"].includes(wo.status)) {
       throw new AppError(409, "WO_NOT_SCHEDULABLE", `Work orders in status ${wo.status} cannot be scheduled`);
+    }
+
+    // PART 04 §9: scheduling consistency - a job priced as an urgent
+    // same-day visit must be scheduled on the same LOCAL day as the
+    // quotation's planned date (block when billing.enforceUrgentSameDay
+    // is enabled; the default is warn-only = disabled).
+    const billableQuotation = await findBillableQuotation(app.prisma, tenantId, wo);
+    if (billableQuotation) {
+      const pricing = await getPricingSettings(app, tenantId);
+      const quotation = billableQuotation;
+      const urgentPriced =
+        quotation &&
+        (quotation.priority === "URGENT" || quotation.priority === "EMERGENCY") &&
+        pricing.surcharges.urgentPriorities.includes(quotation.priority);
+      if (quotation && urgentPriced && pricing.billing.enforceUrgentSameDay) {
+        const tz = await getCompanyTimezone(app, tenantId);
+        const reference = quotation.scheduledFor ?? quotation.createdAt;
+        const scheduledDay = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(body.scheduledStart);
+        const referenceDay = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(reference);
+        if (scheduledDay !== referenceDay) {
+          throw new AppError(
+            409,
+            "URGENT_SAME_DAY_REQUIRED",
+            `This job was priced as an urgent same-day visit - it must be scheduled on ${referenceDay} (company timezone), not ${scheduledDay}`
+          );
+        }
+      }
     }
 
     const tz = await getCompanyTimezone(app, tenantId);

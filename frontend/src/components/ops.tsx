@@ -1,7 +1,7 @@
 // Shared building blocks for PART 03 operations pages. Extends the
 // PART 01/02 visual identity (same badge/table/button classes).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, uploadTo } from "../api/client";
+import { api, openStoredFile, uploadTo } from "../api/client";
 import { Chip, humanize } from "./master";
 import { Modal, Spinner } from "./ui";
 
@@ -186,6 +186,19 @@ export function AttachmentPanel({ entityType, entityId, canWrite, onChanged }: {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // T4: content is fetched through the authenticated endpoint
+  const openFile = async (a: AttachmentItem) => {
+    setBusy(true);
+    setUploadError(null);
+    try {
+      await openStoredFile(a.file.id, a.file.originalName);
+    } catch (e) {
+      setUploadError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const upload = async (file: File) => {
     setBusy(true);
     setUploadError(null);
@@ -251,9 +264,15 @@ export function AttachmentPanel({ entityType, entityId, canWrite, onChanged }: {
           {data.items.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-100 px-3 py-2">
               <div className="min-w-0">
-                <a href={a.file.url} target="_blank" rel="noreferrer" className="truncate text-sm font-medium text-blue-700 hover:underline">
+                <button
+                  type="button"
+                  onClick={() => openFile(a)}
+                  disabled={busy}
+                  className="truncate text-left text-sm font-medium text-blue-700 hover:underline disabled:opacity-50"
+                  title={a.file.originalName}
+                >
                   {a.file.originalName}
-                </a>
+                </button>
                 <div className="text-xs text-slate-400">
                   <Chip value={a.category} /> · {Math.max(1, Math.round(a.file.sizeBytes / 1024))} KB ·{" "}
                   {new Date(a.createdAt).toLocaleDateString("en-GB")}

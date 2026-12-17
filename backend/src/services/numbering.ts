@@ -3,14 +3,47 @@
 // Allocation is a single atomic UPDATE ... RETURNING so concurrent
 // callers can never receive the same number. Optional periodic reset
 // (YEARLY / MONTHLY) restarts the counter when the period changes.
+//
+// T7 (PART 04 §3): the period is computed in the company's configured
+// timezone (`localization.timezone`, default Africa/Cairo), not in UTC.
+// A YEARLY sequence allocated at 2026-01-01 00:30 Cairo (22:30 UTC on
+// 2025-12-31) must already reset. The timezone is read lazily - only for
+// YEARLY/MONTHLY sequences - so NEVER sequences never touch settings.
+// If localization settings are missing entirely (e.g. an isolated test
+// tenant), the documented fallback is UTC.
 import type { FastifyInstance } from "fastify";
 import { AppError } from "../plugins/errors.js";
+import { getLocalizationSettings } from "./settings.js";
 
-export function resetPeriod(policy: "NEVER" | "YEARLY" | "MONTHLY", date = new Date()): string {
-  const y = date.getUTCFullYear();
-  if (policy === "YEARLY") return String(y);
-  if (policy === "MONTHLY") return `${y}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-  return "NEVER"; // constant -> never differs -> no reset
+/** Period label for a reset policy at a given instant in `timezone`.
+ * Pure function (unit-tested): NEVER -> constant, YEARLY -> "2026",
+ * MONTHLY -> "2026-01". */
+export function resetPeriod(
+  policy: "NEVER" | "YEARLY" | "MONTHLY",
+  date = new Date(),
+  timezone = "UTC"
+): string {
+  if (policy === "NEVER") return "NEVER"; // constant -> never differs -> no reset
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    ...(policy === "MONTHLY" ? { month: "2-digit" } : {}),
+  });
+  const parts = fmt.formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const y = get("year");
+  if (policy === "YEARLY") return y;
+  return `${y}-${get("month")}`;
+}
+
+/** Resolve the company timezone for numbering, with the documented
+ * UTC fallback when localization settings are not configured. */
+async function numberingTimezone(app: FastifyInstance, tenantId: string): Promise<string> {
+  try {
+    return (await getLocalizationSettings(app, tenantId)).timezone;
+  } catch {
+    return "UTC";
+  }
 }
 
 export async function allocateDocumentNumber(
@@ -24,7 +57,10 @@ export async function allocateDocumentNumber(
   });
   if (!seq) throw new AppError(404, "SEQUENCE_NOT_FOUND", `No document sequence configured for ${docType}`);
 
-  const period = resetPeriod(seq.resetPolicy, date);
+  let period = "NEVER";
+  if (seq.resetPolicy !== "NEVER") {
+    period = resetPeriod(seq.resetPolicy, date, await numberingTimezone(app, tenantId));
+  }
   const rows = await app.prisma.$queryRaw<{ prefix: string; padding: number; allocated: number }[]>`
     UPDATE "DocumentSequence" SET
       "nextNumber" = (

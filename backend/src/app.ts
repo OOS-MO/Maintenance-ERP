@@ -45,6 +45,11 @@ import schedulingRoutes from "./modules/operations/scheduling.js";
 import executionRoutes from "./modules/operations/execution.js";
 import checklistRoutes from "./modules/operations/checklists.js";
 import operationsDashboardRoutes from "./modules/operations/dashboard-ops.js";
+// PART 04 - Services pricing & quotations (commercial layer)
+import pricingRoutes from "./modules/commercial/pricing.js";
+import inspectionFeeRoutes from "./modules/commercial/inspection-fees.js";
+import quotationRoutes from "./modules/commercial/quotations.js";
+import commercialReportsRoutes from "./modules/commercial/reports.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, trustProxy: true });
@@ -82,12 +87,11 @@ export async function buildApp(): Promise<FastifyInstance> {
     limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 1 },
   });
 
-  // ---- Uploaded files (public read; generated keys only) ----
-  await app.register(fastifyStatic, {
-    root: env.uploadDirAbs,
-    prefix: "/uploads/",
-    decorateReply: false,
-  });
+  // T4 (PART 04 §3): uploaded files are NO LONGER served publicly from
+  // /uploads/. All file content now flows through the authenticated,
+  // permission-checked GET /api/files/:id/content route. The storage
+  // keys and the StoredFile.url column are unchanged (historical
+  // traceability); they are never used for access control.
 
   // ---- API routes ----
   app.get("/api/health", async () => ({ status: "ok", service: "oos-maintenance-erp", time: new Date().toISOString() }));
@@ -121,6 +125,11 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(schedulingRoutes, { prefix: "/api/scheduling" });
   await app.register(checklistRoutes, { prefix: "/api/completion-checklists" });
   await app.register(operationsDashboardRoutes, { prefix: "/api/dashboard" });
+  // ---- PART 04: commercial layer ----
+  await app.register(pricingRoutes, { prefix: "/api/pricing" });
+  await app.register(inspectionFeeRoutes, { prefix: "/api/inspection-fees" });
+  await app.register(quotationRoutes, { prefix: "/api/quotations" });
+  await app.register(commercialReportsRoutes, { prefix: "/api/dashboard/commercial" });
 
   // ---- Production: serve the built SPA from the same port ----
   const srcDir = path.dirname(fileURLToPath(import.meta.url));
@@ -128,6 +137,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   if (existsSync(distDir)) {
     await app.register(fastifyStatic, { root: distDir, prefix: "/" });
     app.setNotFoundHandler((req, reply) => {
+      // T4: /uploads/* must stay a hard 404 even with the SPA active -
+      // stored files are served by GET /api/files/:id/content only.
       if (!req.url.startsWith("/api") && !req.url.startsWith("/uploads")) {
         return reply.sendFile("index.html");
       }

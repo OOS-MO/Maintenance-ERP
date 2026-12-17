@@ -16,7 +16,19 @@ export const ATTACHABLE: Record<
   string,
   {
     /** Prisma delegate used to verify entity existence + tenant */
-    model: "customer" | "property" | "technician" | "serviceRequest" | "inspection" | "workOrder" | "workExecution" | "workCompletion";
+    model:
+      | "customer"
+      | "property"
+      | "technician"
+      | "serviceRequest"
+      | "inspection"
+      | "workOrder"
+      | "workExecution"
+      | "workCompletion"
+      // PART 04 - commercial entities
+      | "quotation"
+      | "inspectionFee"
+      | "service";
     readPermission: string;
     writePermission: string;
     auditModule: string;
@@ -32,6 +44,11 @@ export const ATTACHABLE: Record<
   WORK_ORDER: { model: "workOrder", readPermission: "work_orders.view", writePermission: "work_orders.update", auditModule: "work_orders", auditEntityType: "WorkOrder" },
   EXECUTION: { model: "workExecution", readPermission: "execution.view", writePermission: "execution.update", auditModule: "execution", auditEntityType: "WorkExecution" },
   COMPLETION: { model: "workCompletion", readPermission: "work_orders.view", writePermission: "execution.complete", auditModule: "execution", auditEntityType: "WorkCompletion" },
+  // PART 04 - commercial entities (§8)
+  QUOTATION: { model: "quotation", readPermission: "quotations.view", writePermission: "quotations.update", auditModule: "quotations", auditEntityType: "Quotation" },
+  QUOTATION_DECISION: { model: "quotation", readPermission: "quotations.view", writePermission: "quotations.customer_decision.record", auditModule: "quotations", auditEntityType: "QuotationDecision" },
+  INSPECTION_FEE: { model: "inspectionFee", readPermission: "inspection_fees.view", writePermission: "inspection_fees.record_collection", auditModule: "inspection_fees", auditEntityType: "InspectionFee" },
+  PRICE_LIST: { model: "service", readPermission: "pricing.view", writePermission: "pricing.manage", auditModule: "pricing", auditEntityType: "ServicePriceList" },
 };
 
 export type AttachableKey = keyof typeof ATTACHABLE;

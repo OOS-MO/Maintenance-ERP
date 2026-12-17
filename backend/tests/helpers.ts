@@ -67,7 +67,7 @@ export async function createSecondTenant(
     data: { tenantId: tenant.id, code: "ISOLATION_ADMIN", name: "Isolation Admin", description: "Test role" },
   });
   const perms = await app.prisma.permission.findMany({
-    where: { code: { in: ["customers.read", "customers.create", "properties.read", "technicians.read"] } },
+    where: { code: { in: ["customers.read", "customers.create", "properties.read", "technicians.read", "files.read", "files.upload"] } },
   });
   await app.prisma.rolePermission.createMany({
     data: perms.map((p) => ({ roleId: role.id, permissionId: p.id })),
@@ -83,6 +83,8 @@ export async function createSecondTenant(
       { tenantId: tenant.id, module: "auth", key: "lockoutMinutes", value: 15 },
       { tenantId: tenant.id, module: "currency", key: "baseCurrency", value: "EGP" },
       { tenantId: tenant.id, module: "currency", key: "enabledCurrencies", value: ["EGP"] },
+      // T7/PART 04: timezone-aware numbering needs localization
+      { tenantId: tenant.id, module: "localization", key: "timezone", value: "Africa/Cairo" },
     ],
   });
   // document sequence so auto-numbering works in the isolated tenant

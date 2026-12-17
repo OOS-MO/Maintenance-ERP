@@ -36,6 +36,16 @@ const NAV: NavGroup[] = [
     ],
   },
   {
+    title: "Commercial",
+    items: [
+      { to: "/commercial/dashboard", label: "Commercial Dashboard", permission: "commercial_dashboard.view", icon: icon("M3 3v18h18M7 14l3-3 3 2 4-5") },
+      { to: "/commercial/quotations", label: "Quotations", permission: "quotations.view", icon: icon("M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2zM9 7h6M9 11h6M9 15h4") },
+      { to: "/commercial/price-list", label: "Price List", permission: "pricing.view", icon: icon("M6 2h12M6 22h12M6 2a2 2 0 00-2 2v16a2 2 0 002 2M18 2a2 2 0 012 2v16a2 2 0 01-2 2M9 8h6M9 8l-2 4a2 2 0 104 0l-2-4") },
+      { to: "/commercial/rules", label: "Pricing Rules", permission: "pricing.view", icon: icon("M4 6h16M4 12h10M4 18h7M17 15l3 3M20 15l-3 3") },
+      { to: "/commercial/inspection-fees", label: "Inspection Fees", permission: "inspection_fees.view", icon: icon("M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6") },
+    ],
+  },
+  {
     title: "Master Data",
     items: [
       { to: "/customers", label: "Customers", permission: "customers.read", icon: icon("M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M9 7a4 4 0 108 0 4 4 0 00-8 0") },

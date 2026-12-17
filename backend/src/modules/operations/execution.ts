@@ -21,7 +21,9 @@ import type { Prisma, WorkOrderStatus } from "@prisma/client";
 import { AppError } from "../../plugins/errors.js";
 import { writeAudit, requestMeta } from "../../services/audit.js";
 import { parseBody } from "../../services/list-query.js";
+import { getPricingSettings } from "../../services/settings.js";
 import { assertWorkOrder } from "./shared.js";
+import { findBillableQuotation } from "../commercial/shared.js";
 
 // ------------------------- Schemas -------------------------
 
@@ -55,6 +57,9 @@ const eventSchema = z
     correctsEventId: z.string().optional(),
     correctionReason: z.string().trim().max(2000).optional(),
     onHoldReason: z.string().trim().max(2000).optional(),
+    /** PART 04 §9 emergency exception: start work before quotation
+     * approval - requires work_orders.execute_without_approval */
+    executeWithoutApprovalReason: z.string().trim().max(2000).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.eventType === "CORRECTION") {
@@ -214,6 +219,37 @@ export default async function executionRoutes(app: FastifyInstance) {
       if (!technician) throw new AppError(400, "INVALID_REFERENCE", "Technician does not exist in this tenant");
     }
 
+    // ---- PART 04 §9: billable-execution gate ----
+    // A work order linked to a quotation cannot START execution unless
+    // the quotation is CUSTOMER_APPROVED (and not expired).
+    //  * INSPECTION work orders are exempt (covered by the fee).
+    //  * EMERGENCY priority may start early ONLY with
+    //    work_orders.execute_without_approval + a mandatory reason;
+    //    the flag forces a quotation afterwards (dashboard list) and
+    //    the exception is audited - never silent.
+    let executedWithoutApproval = false;
+    if (body.eventType === "WORK_STARTED") {
+      const billing = (await getPricingSettings(app, tenantId)).billing;
+      if (billing.requireApprovalBeforeExecution && wo.workOrderType !== "INSPECTION") {
+        const quotation = await findBillableQuotation(app.prisma, tenantId, wo);
+        const approved =
+          quotation !== null &&
+          (quotation.status === "CUSTOMER_APPROVED" || quotation.status === "CONVERTED_TO_WORK_ORDER") &&
+          quotation.validUntil.getTime() > Date.now();
+        if (!approved && quotation !== null) {
+          const mayOverride = wo.priority === "EMERGENCY" && req.user!.permissions.has("work_orders.execute_without_approval") && Boolean(body.executeWithoutApprovalReason?.trim());
+          if (!mayOverride) {
+            throw new AppError(
+              409,
+              "QUOTATION_APPROVAL_REQUIRED",
+              "Execution cannot start before the customer approves the linked quotation (INSPECTION work orders are exempt; EMERGENCY priority requires work_orders.execute_without_approval + a reason)"
+            );
+          }
+          executedWithoutApproval = true;
+        }
+      }
+    }
+
     const result = await app.prisma.$transaction(async (tx) => {
       const occurredAt = body.occurredAt ?? new Date();
       const event = await tx.executionEvent.create({
@@ -256,6 +292,21 @@ export default async function executionRoutes(app: FastifyInstance) {
       const woPatch: Prisma.WorkOrderUncheckedUpdateInput = { updatedBy: req.user!.id };
       if (body.eventType === "WORK_STARTED") woPatch.actualStartDate = occurredAt;
       if (body.eventType === "WORK_COMPLETED") woPatch.actualCompletionDate = occurredAt;
+      // PART 04 §9: the audited emergency exception flag
+      if (executedWithoutApproval) {
+        woPatch.executedWithoutApproval = true;
+        woPatch.executedWithoutApprovalReason = body.executeWithoutApprovalReason!.trim();
+      }
+      // PART 04 §9: additional work on a billable work order requires a
+      // supplemental quotation with a recorded customer decision before
+      // completion (configurable)
+      if (body.eventType === "ADDITIONAL_WORK_REQUIRED") {
+        const quotation = await findBillableQuotation(tx, tenantId, wo);
+        if (quotation) {
+          const billing = (await getPricingSettings(app, tenantId)).billing;
+          if (billing.blockCompletionOnAdditionalWork) woPatch.supplementalRequired = true;
+        }
+      }
       let updatedWo = wo;
       if (rule.to) {
         woPatch.status = rule.to;
@@ -279,6 +330,9 @@ export default async function executionRoutes(app: FastifyInstance) {
         correctsEventId: correctedEvent?.id ?? null,
         correctionReason: body.correctionReason?.trim() ?? null,
         resultingStatus: result.workOrder.status,
+        ...(executedWithoutApproval
+          ? { executedWithoutApproval: true, executedWithoutApprovalReason: body.executeWithoutApprovalReason!.trim() }
+          : {}),
       },
       ...requestMeta(req),
     });
@@ -294,6 +348,26 @@ export default async function executionRoutes(app: FastifyInstance) {
     const wo = await assertWorkOrder(app.prisma, tenantId, req.params.id);
     if (wo.status !== "IN_PROGRESS") {
       throw new AppError(409, "NOT_IN_PROGRESS", `Completion can only be submitted while the work order is IN_PROGRESS (current: ${wo.status})`);
+    }
+
+    // PART 04 §9: supplemental-quotation gate - additional work on a
+    // billable work order blocks completion until the customer decision
+    // on the supplemental quotation is recorded (configurable).
+    if (wo.supplementalRequired) {
+      const decidedSupplemental = await app.prisma.quotation.findFirst({
+        where: {
+          tenantId,
+          addendumOfWorkOrderId: wo.id,
+          customerDecisionAt: { not: null },
+        },
+      });
+      if (!decidedSupplemental) {
+        throw new AppError(
+          409,
+          "SUPPLEMENTAL_QUOTATION_PENDING",
+          "Additional work requires a supplemental quotation with a recorded customer decision before completion can be submitted"
+        );
+      }
     }
 
     // Configurable checklist per service category (PART 03 §10)

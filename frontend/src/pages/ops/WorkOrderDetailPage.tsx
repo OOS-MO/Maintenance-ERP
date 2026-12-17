@@ -8,6 +8,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { ErrorBanner, Field, Modal, Spinner, SuccessBanner } from "../../components/ui";
 import { PageHeader, fmtDate, fmtDateTime, humanize, useCatalog } from "../../components/master";
 import { AttachmentPanel, Detail, OpsChip, PriorityChip, ReasonDialog, SectionCard, Timeline, useDetail } from "../../components/ops";
+import { CommercialChip, fmtAmount } from "../../components/commercial";
 
 interface WorkOrderDetail {
   id: string;
@@ -106,6 +107,27 @@ interface WorkOrderDetail {
     reason: string | null;
     verifiedAt: string;
   }[];
+  // PART 04 - commercial panel (§9)
+  executedWithoutApproval: boolean;
+  executedWithoutApprovalReason: string | null;
+  supplementalRequired: boolean;
+  quotation: {
+    id: string;
+    quotationNumber: string;
+    revision: number;
+    status: string;
+    currency: string;
+    grandTotal: string;
+    validUntil: string;
+    decisionChannel: string | null;
+    decisionContactName: string | null;
+    customerDecisionAt: string | null;
+    decisionEvidenceFileId: string | null;
+    warrantyDays: number | null;
+    internalApprovalRequired: boolean;
+  } | null;
+  quotations: { id: string; revision: number; status: string; grandTotal: string; currency: string; createdAt: string }[];
+  addendumQuotations: { id: string; quotationNumber: string; revision: number; status: string; grandTotal: string; currency: string; customerDecisionAt: string | null }[];
 }
 
 // Transition targets offered in the UI per status (the backend map stays
@@ -642,6 +664,69 @@ export default function WorkOrderDetailPage() {
                 ))}
               </ul>
             )}
+          </SectionCard>
+
+          <SectionCard title="Commercial" subtitle="Quotation approval status / حالة عرض السعر">
+            {data.executedWithoutApproval ? (
+              <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                <strong>Executed without quotation approval.</strong>
+                {data.executedWithoutApprovalReason ? ` ${data.executedWithoutApprovalReason}` : ""}
+              </div>
+            ) : null}
+            {data.supplementalRequired ? (
+              <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                <strong>Supplemental quotation required before completion.</strong> Additional work was discovered on site.
+              </div>
+            ) : null}
+            {data.quotation ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-medium text-slate-800">{data.quotation.quotationNumber}</span>
+                    <span className="text-xs text-slate-400">rev {data.quotation.revision}</span>
+                    <CommercialChip value={data.quotation.status} />
+                  </div>
+                  {hasPermission("quotations.view") ? (
+                    <Link className="btn-secondary !px-2.5 !py-1 text-xs" to={`/commercial/quotations/${data.quotation.id}`}>
+                      Open quotation
+                    </Link>
+                  ) : null}
+                </div>
+                <div className="grid gap-3 text-sm sm:grid-cols-2">
+                  <Detail label="Grand total">{fmtAmount(data.quotation.grandTotal, data.quotation.currency)}</Detail>
+                  <Detail label="Valid until">{fmtDateTime(data.quotation.validUntil)}</Detail>
+                  <Detail label="Decision channel">{data.quotation.decisionChannel ? humanize(data.quotation.decisionChannel) : "—"}</Detail>
+                  <Detail label="Decision contact">{data.quotation.decisionContactName ?? "—"}</Detail>
+                  <Detail label="Customer decision at">{fmtDateTime(data.quotation.customerDecisionAt)}</Detail>
+                  <Detail label="Warranty">{data.quotation.warrantyDays !== null ? `${data.quotation.warrantyDays} days` : "—"}</Detail>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-400">No linked quotation.</p>
+            )}
+            {data.addendumQuotations.length > 0 ? (
+              <div className="mt-3 border-t border-slate-100 pt-3">
+                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Supplemental quotations</div>
+                <ul className="space-y-2">
+                  {data.addendumQuotations.map((q) => (
+                    <li key={q.id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm">
+                        {hasPermission("quotations.view") ? (
+                          <Link className="font-mono text-xs font-medium text-blue-700 hover:underline" to={`/commercial/quotations/${q.id}`}>
+                            {q.quotationNumber}
+                          </Link>
+                        ) : (
+                          <span className="font-mono text-xs font-medium">{q.quotationNumber}</span>
+                        )}
+                        <span className="ml-1 text-xs text-slate-400">rev {q.revision}</span>
+                        <span className="ml-2 text-xs text-slate-500">{fmtAmount(q.grandTotal, q.currency)}</span>
+                      </span>
+                      <CommercialChip value={q.status} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </SectionCard>
 
           <SectionCard title="Attachments" subtitle="WO documents and photos">

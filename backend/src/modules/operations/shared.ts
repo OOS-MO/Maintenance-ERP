@@ -122,11 +122,18 @@ export const REQUEST_TRANSITIONS: Record<RequestStatus, RequestTransition[]> = {
     { to: "REJECTED", permission: "service_requests.reject", action: "REQUEST_REJECTED", requiresReason: true },
     { to: "CANCELLED", permission: "service_requests.review", action: "REQUEST_CANCELLED", requiresReason: true },
   ],
-  // Controlled handoff state for PART 04: no quotation or pricing logic
-  // may move it forward in PART 03 - only cancellation or returning it
-  // to the review desk (PART 03 §4).
+  // Controlled handoff state: PART 03 could only return it to the
+  // review desk or cancel it. PART 04 (§9) adds the two commercial
+  // exits - both still map-driven and server-enforced:
+  //  * APPROVED_FOR_EXECUTION - only when the linked quotation is
+  //    CUSTOMER_APPROVED (checked by the quotation decision flow; the
+  //    generic transition endpoint re-verifies it), or via an
+  //    authorized zero-charge waiver (quotations.waive + reason)
+  //  * UNDER_REVIEW - customer rejected / expired / cancelled
+  //    quotation (reason required)
   PENDING_COMMERCIAL_APPROVAL: [
-    { to: "UNDER_REVIEW", permission: "service_requests.review", action: "REQUEST_REVIEW_RESUMED" },
+    { to: "APPROVED_FOR_EXECUTION", permission: "quotations.customer_decision.record", action: "REQUEST_COMMERCIALLY_APPROVED" },
+    { to: "UNDER_REVIEW", permission: "service_requests.review", action: "REQUEST_REVIEW_RESUMED", requiresReason: true },
     { to: "CANCELLED", permission: "service_requests.review", action: "REQUEST_CANCELLED", requiresReason: true },
   ],
   APPROVED_FOR_EXECUTION: [

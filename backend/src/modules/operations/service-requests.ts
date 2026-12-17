@@ -340,6 +340,34 @@ export default async function serviceRequestRoutes(app: FastifyInstance) {
       throw new AppError(400, "REASON_REQUIRED", `A reason is required to move a request to ${body.status}`);
     }
 
+    // PART 04 §9 commercial gate: the commercial handoff can only move
+    // to APPROVED_FOR_EXECUTION when the linked quotation is
+    // CUSTOMER_APPROVED (and not expired), or through an authorized
+    // zero-charge waiver (quotations.waive + reason).
+    let commercialWaiver = false;
+    if (before.status === "PENDING_COMMERCIAL_APPROVAL" && body.status === "APPROVED_FOR_EXECUTION") {
+      const approvedQuotation = await app.prisma.quotation.findFirst({
+        where: {
+          tenantId,
+          serviceRequestId: before.id,
+          status: "CUSTOMER_APPROVED",
+          deletedAt: null,
+        },
+        orderBy: { revision: "desc" },
+      });
+      if (!approvedQuotation || approvedQuotation.validUntil.getTime() <= Date.now()) {
+        if (req.user!.permissions.has("quotations.waive") && body.reason?.trim()) {
+          commercialWaiver = true; // zero-charge / no-charge authorized waiver
+        } else {
+          throw new AppError(
+            409,
+            "QUOTATION_APPROVAL_REQUIRED",
+            "The request can only be approved for execution after the customer approves its quotation (or an authorized zero-charge waiver with a reason)"
+          );
+        }
+      }
+    }
+
     const request = await app.prisma.serviceRequest.update({
       where: { id: before.id },
       data: {
@@ -359,7 +387,11 @@ export default async function serviceRequestRoutes(app: FastifyInstance) {
       entityType: "ServiceRequest",
       entityId: request.id,
       before: { status: before.status },
-      after: { status: request.status, reason: body.reason?.trim() ?? null },
+      after: {
+        status: request.status,
+        reason: body.reason?.trim() ?? null,
+        ...(commercialWaiver ? { commercialWaiver: true, waiverBy: req.user!.id } : {}),
+      },
       ...requestMeta(req),
     });
 

@@ -7,6 +7,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { ErrorBanner, Field, Modal, Spinner, SuccessBanner } from "../../components/ui";
 import { PageHeader, fmtDate, fmtDateTime, humanize, useCatalog } from "../../components/master";
 import { AttachmentPanel, Detail, OpsChip, PriorityChip, ReasonDialog, SectionCard, Timeline, useDetail } from "../../components/ops";
+import { CommercialChip, fmtAmount } from "../../components/commercial";
 
 interface RequestDetail {
   id: string;
@@ -126,6 +127,7 @@ export default function RequestDetailPage() {
   const canUpdate = hasPermission("service_requests.update");
   const canConvert = hasPermission("service_requests.convert") && hasPermission("work_orders.create");
   const canCreateInspection = hasPermission("inspections.create");
+  const canViewQuotations = hasPermission("quotations.view");
 
   const transition = async (to: string, reason?: string) => {
     setBusy(true);
@@ -343,6 +345,9 @@ export default function RequestDetailPage() {
             )}
           </SectionCard>
 
+          {/* PART 04 §9: the request's quotations (commercial desk) */}
+          {canViewQuotations ? <RequestQuotationsPanel requestId={data.id} requestStatus={data.status} onChanged={reload} /> : null}
+
           <SectionCard title="Activity history" subtitle="Immutable audit trail">
             <Timeline
               items={(activity.data?.items ?? []).map((a) => ({
@@ -558,5 +563,128 @@ function InspectionForm({
         </button>
       </div>
     </form>
+  );
+}
+
+// ---------------- PART 04: request quotations panel ----------------
+interface RequestQuotationRow {
+  id: string;
+  quotationNumber: string;
+  revision: number;
+  status: string;
+  currency: string;
+  grandTotal: string;
+  validUntil: string;
+  isExpired: boolean;
+  createdAt: string;
+}
+
+function RequestQuotationsPanel({
+  requestId,
+  requestStatus,
+  onChanged,
+}: {
+  requestId: string;
+  requestStatus: string;
+  onChanged: () => void;
+}) {
+  const { hasPermission } = useAuth();
+  const { data, error, reload } = useDetail<{ items: RequestQuotationRow[] }>(`/api/quotations?serviceRequestId=${requestId}&limit=50`);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [target, setTarget] = useState<"APPROVED_FOR_EXECUTION" | "UNDER_REVIEW" | null>(null);
+
+  const runTransition = async (status: "APPROVED_FOR_EXECUTION" | "UNDER_REVIEW", reason: string) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await api(`/api/service-requests/${requestId}/transition`, {
+        method: "POST",
+        body: JSON.stringify({ status, reason }),
+      });
+      setTarget(null);
+      reload();
+      onChanged();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const items = data?.items ?? [];
+
+  return (
+    <SectionCard
+      title="Quotations"
+      subtitle={`${items.length} quotation(s) linked to this request`}
+    >
+      {requestStatus === "PENDING_COMMERCIAL_APPROVAL" ? (
+        <div className="mb-3 rounded-md border border-purple-200 bg-purple-50 px-3 py-2 text-sm text-purple-800">
+          Waiting for the customer's decision on the quotation.
+          {hasPermission("quotations.waive") && hasPermission("quotations.customer_decision.record") ? (
+            <button
+              className="btn-secondary ml-3 !px-2.5 !py-1 text-xs"
+              disabled={busy}
+              onClick={() => setTarget("APPROVED_FOR_EXECUTION")}
+            >
+              Approve without charge (waiver)
+            </button>
+          ) : null}
+          {hasPermission("service_requests.review") ? (
+            <button
+              className="btn-secondary ml-2 !px-2.5 !py-1 text-xs"
+              disabled={busy}
+              onClick={() => setTarget("UNDER_REVIEW")}
+            >
+              Return to review desk
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <ErrorBanner error={actionError} />
+      {error ? <ErrorBanner error={error} /> : null}
+      {!data && !error ? (
+        <p className="text-sm text-slate-400">Loading quotations…</p>
+      ) : items.length === 0 ? (
+        <p className="text-sm text-slate-400">No quotations created for this request yet.</p>
+      ) : (
+        <ul className="space-y-2">
+          {items.map((q) => (
+            <li key={q.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-100 px-3 py-2">
+              <div className="text-sm">
+                <Link className="font-mono text-xs font-medium text-blue-700 hover:underline" to={`/commercial/quotations/${q.id}`}>
+                  {q.quotationNumber}
+                </Link>
+                <span className="ml-1 text-xs text-slate-400">rev {q.revision}</span>
+                <span className="ml-3 text-xs text-slate-500">{fmtAmount(q.grandTotal, q.currency)}</span>
+                <span className="ml-3 text-xs text-slate-400">valid until {fmtDate(q.validUntil)}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <CommercialChip value={q.status} />
+                {q.isExpired ? <span className="badge bg-amber-100 text-amber-700">Expired</span> : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {target ? (
+        <ReasonDialog
+          title={target === "APPROVED_FOR_EXECUTION" ? "Approve without charge (waiver)" : "Return to review desk"}
+          message={
+            target === "APPROVED_FOR_EXECUTION"
+              ? "This bypasses the customer's quotation decision. The mandatory reason is stored in the audit trail."
+              : "The request returns to the review desk (UNDER_REVIEW). A reason is mandatory."
+          }
+          confirmLabel={target === "APPROVED_FOR_EXECUTION" ? "Approve without charge" : "Return to review"}
+          reasonLabel="Reason"
+          danger={target === "APPROVED_FOR_EXECUTION"}
+          onConfirm={(reason) => runTransition(target, reason)}
+          onCancel={() => setTarget(null)}
+          busy={busy}
+        />
+      ) : null}
+    </SectionCard>
   );
 }

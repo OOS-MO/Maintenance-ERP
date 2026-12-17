@@ -48,6 +48,17 @@ the mandate; this document describes the actual implementation._
   update/archive, availability.manage, leave.manage, rewards.read/create/
   approve), suppliers (read/create/update/archive), services (read/manage),
   inventory.master (read/manage).
+- PART 04 adds **22 commercial codes** (95 in the full catalog): pricing
+  (`pricing.view`, `pricing.manage`, `pricing.rules.manage`),
+  inspection fees (`inspection_fees.view`, `inspection_fees.record_collection`,
+  `inspection_fees.waive`), quotations (`quotations.create`, `quotations.view`,
+  `quotations.update`, `quotations.submit_internal`, `quotations.approve_internal`,
+  `quotations.send`, `quotations.customer_decision.record`, `quotations.revise`,
+  `quotations.cancel`, `quotations.convert`, `quotations.export`,
+  `quotations.waive`, `quotations.price.override`,
+  `quotations.discount.apply`, `quotations.discount.override`), and
+  `commercial_dashboard.view` — plus the seeded `COMMERCIAL_OFFICER` role
+  (view/prepare quotations, no pricing administration, no conversion).
 - Business guards in addition to permissions:
   - cannot deactivate or delete your own account;
   - cannot demote, deactivate or delete the last active SUPER_ADMIN;
@@ -58,7 +69,17 @@ the mandate; this document describes the actual implementation._
   - reward **approval** requires the dedicated `technicians.rewards.approve`
     (not granted to the ADMIN role by default);
   - attachments require BOTH the owning module's write permission and
-    `files.upload`.
+    `files.upload`;
+  - **four-eyes principle (PART 04)**: with `segregationOfDuties` enabled
+    the internal quotation approver must differ from the creator
+    (`403 SOD_VIOLATION`);
+  - **execution gate**: work orders cannot be executed without an approved
+    quotation; the EMERGENCY exception requires the dedicated
+    `work_orders.execute_without_approval` permission and a mandatory
+    reason (`executedWithoutApproval` stamped + listed on the commercial
+    dashboard);
+  - quotation/print payloads strip `internalCost` and internal notes
+    (`quotations.export` never leaks margins).
 
 ## Server-side validation
 

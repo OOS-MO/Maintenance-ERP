@@ -11,6 +11,12 @@
 // racing collection makes vitest report "No test files found"
 // nondeterministically. Managing the database BEFORE vitest starts
 // removes the race entirely.
+//
+// T1 (PART 04 §3): all CLI tools are resolved from
+// backend/node_modules/.bin (NOT the repo root), with .cmd shims on
+// Windows, and the embedded PostgreSQL is stopped cross-platform
+// (POSIX: signal the detached process group; Windows: taskkill the
+// process tree).
 // ============================================================
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -28,6 +34,24 @@ const BACKEND = path.join(ROOT, "backend");
 const STATE_FILE = path.join(ROOT, ".pgtest", "state.json");
 const PORT = 54330;
 const TEST_URL = `postgresql://postgres:postgres@127.0.0.1:${PORT}/oos_erp_test?schema=public`;
+
+const IS_WIN = process.platform === "win32";
+
+/** T1: resolve a CLI tool from backend/node_modules/.bin (.cmd shim
+ * on Windows). The repo root has no prisma/tsx binaries on a clean
+ * checkout - resolving from the root broke `npm test` even on Linux. */
+function backendBin(tool) {
+  return path.join(BACKEND, "node_modules", ".bin", IS_WIN ? `${tool}.cmd` : tool);
+}
+
+/** execFile a tool; on Windows .cmd shims must run through cmd.exe. */
+async function runTool(tool, args, opts) {
+  if (IS_WIN) {
+    await run("cmd.exe", ["/c", `"${backendBin(tool)}"`, ...args], opts);
+  } else {
+    await run(backendBin(tool), args, opts);
+  }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -77,27 +101,50 @@ async function migrateAndSeed() {
     SEED_ADMIN_EMAIL: "admin@test.local",
     SEED_ADMIN_PASSWORD: "TestAdmin@123!",
   };
-  await run(path.join(ROOT, "node_modules", ".bin", "prisma"), ["migrate", "deploy"], { cwd: BACKEND, env });
-  await run(path.join(ROOT, "node_modules", ".bin", "tsx"), ["../database/seeds/seed.ts"], { cwd: BACKEND, env });
+  await runTool("prisma", ["migrate", "deploy"], { cwd: BACKEND, env });
+  // The documented seed entry point (database/seeds/seed.ts) re-exports
+  // backend/src/seed.ts - running it here proves T2 works end-to-end.
+  await runTool("tsx", ["../database/seeds/seed.ts"], { cwd: BACKEND, env });
   console.log("[test-db] migrations applied, database seeded");
 }
 
+/** T1: stop the embedded PostgreSQL cross-platform.
+ *  - POSIX: signal the detached process group (pg-bootstrap traps
+ *    SIGTERM and stops PostgreSQL cleanly).
+ *  - Windows: taskkill the process tree (the test data dir is
+ *    non-persistent, so a hard stop is safe). */
 async function stopServer() {
+  let pid;
   try {
     if (existsSync(STATE_FILE)) {
-      const { pid } = JSON.parse(readFileSync(STATE_FILE, "utf8"));
-      process.kill(-pid, "SIGTERM");
-      console.log("[test-db] stopped instance (pid " + pid + ")");
-      return;
+      pid = JSON.parse(readFileSync(STATE_FILE, "utf8")).pid;
     }
   } catch {
-    // fall through to pkill
+    pid = undefined;
   }
-  const { execSync } = await import("node:child_process");
-  try {
-    execSync("pkill -f 'pg-bootstrap.mjs' 2>/dev/null; pkill -f 'pgtest/pg' 2>/dev/null; true", { stdio: "ignore" });
-    console.log("[test-db] stopped (fallback pkill)");
-  } catch {}
+  if (pid) {
+    try {
+      if (IS_WIN) {
+        await run("taskkill", ["/PID", String(pid), "/T", "/F"]);
+      } else {
+        process.kill(-pid, "SIGTERM");
+      }
+      console.log("[test-db] stopped instance (pid " + pid + ")");
+      return;
+    } catch {
+      // fall through to the platform fallback
+    }
+  }
+  if (IS_WIN) {
+    // Best-effort Windows fallback: no POSIX pkill here.
+    console.log("[test-db] stop: no recorded pid - nothing to stop");
+  } else {
+    const { execSync } = await import("node:child_process");
+    try {
+      execSync("pkill -f 'pg-bootstrap.mjs' 2>/dev/null; pkill -f 'pgtest/pg' 2>/dev/null; true", { stdio: "ignore" });
+      console.log("[test-db] stopped (fallback pkill)");
+    } catch {}
+  }
 }
 
 const cmd = process.argv[2];

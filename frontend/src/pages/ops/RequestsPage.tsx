@@ -324,7 +324,7 @@ export default function RequestsPage() {
   const { hasPermission } = useAuth();
   const { data, error, setError, filters, setFilters, setPage, q, setQ, reload } = useList<RequestRow>("/api/service-requests");
   const categories = useCatalog<CategoryOpt>("/api/services/categories?limit=100");
-  const services = useCatalog<ServiceOpt>("/api/services?limit=200");
+  const services = useCatalog<ServiceOpt>("/api/services?limit=100");
   const users = useCatalog<UserOpt>("/api/users?limit=100");
 
   const [showNew, setShowNew] = useState(false);

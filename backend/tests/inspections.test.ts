@@ -53,11 +53,13 @@ async function backToInspectionDesk() {
   const status = detail.json().status as string;
   if (status === "INSPECTION_REQUIRED") return;
   if (status === "PENDING_COMMERCIAL_APPROVAL") {
+    // PART 04 §9: leaving the commercial desk now requires a reason
+    // (customer rejected / expired / returned by the reviewer)
     const res = await app.inject({
       method: "POST",
       url: `/api/service-requests/${requestId}/transition`,
       headers: auth(admin.accessToken),
-      payload: { status: "UNDER_REVIEW" },
+      payload: { status: "UNDER_REVIEW", reason: "Test helper: returning the request to the review desk" },
     });
     expect(res.statusCode).toBe(200);
   }

@@ -68,8 +68,46 @@ export async function api<T = unknown>(path: string, options: RequestInit = {}, 
   return body as T;
 }
 
-export async function uploadFile(file: File): Promise<{ id: string; url: string; originalName: string; sizeBytes: number }> {
-  return uploadTo("/api/files/upload", file) as Promise<{ id: string; url: string; originalName: string; sizeBytes: number }>;
+export async function uploadFile(file: File): Promise<{ id: string; url: string; contentPath: string; originalName: string; sizeBytes: number }> {
+  return uploadTo("/api/files/upload", file) as Promise<{ id: string; url: string; contentPath: string; originalName: string; sizeBytes: number }>;
+}
+
+/**
+ * T4 (PART 04): stored files are served by the authenticated
+ * GET /api/files/:id/content endpoint, so a plain <a href> cannot be
+ * used. This fetches the blob with the Bearer token and opens it in a
+ * new tab via a temporary object URL.
+ */
+export async function openStoredFile(fileId: string, fallbackName = "file"): Promise<void> {
+  const headers = new Headers();
+  if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
+  const res = await fetch(`/api/files/${fileId}/content`, { headers, credentials: "include" });
+  if (!res.ok) {
+    throw new ApiError(res.status, "FILE_FETCH_FAILED", "Could not load the file");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Authenticated object URL for embedding (e.g. <img src>) - the
+ * caller must revoke the returned URL when done. */
+export async function fetchStoredObjectUrl(fileId: string): Promise<string> {
+  const headers = new Headers();
+  if (accessToken) headers.set("authorization", `Bearer ${accessToken}`);
+  const res = await fetch(`/api/files/${fileId}/content`, { headers, credentials: "include" });
+  if (!res.ok) {
+    throw new ApiError(res.status, "FILE_FETCH_FAILED", "Could not load the file");
+  }
+  return URL.createObjectURL(await res.blob());
+}
+
+/** Parse "/api/files/<id>/content" (or a legacy value) into a file id. */
+export function fileContentId(contentPath: string | null | undefined): string | null {
+  if (!contentPath) return null;
+  const m = /\/api\/files\/([A-Za-z0-9]+)\/content/.exec(contentPath);
+  return m ? m[1] : null;
 }
 
 /**

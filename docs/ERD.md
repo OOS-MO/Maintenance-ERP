@@ -274,3 +274,117 @@ Notes:
   blocks above for readability.
 - Full column-level documentation lives in `DATABASE_SCHEMA.md`; the Prisma
   schema is the source of truth.
+
+---
+
+# PART 04 additions — commercial layer
+
+```mermaid
+erDiagram
+    SERVICE ||--o{ SERVICE_PRICE : "priced by (immutable periods)"
+    TENANT ||--o{ PRICING_RULE : "has"
+    TENANT ||--o{ INSPECTION_FEE : "has"
+    TENANT ||--o{ QUOTATION : "has"
+    SERVICE_REQUEST ||--o{ INSPECTION_FEE : "may carry one active"
+    INSPECTION ||--o{ INSPECTION_FEE : "may produce"
+    WORK_ORDER ||--o{ INSPECTION_FEE : "INSPECTION-type only"
+    CUSTOMER ||--o{ QUOTATION : "receives"
+    PROPERTY ||--o{ QUOTATION : "for"
+    SERVICE_REQUEST |o--o{ QUOTATION : "optional link"
+    INSPECTION_FEE |o--o| QUOTATION : "deducted in (unique)"
+    QUOTATION ||--o{ QUOTATION_LINE : "has"
+    QUOTATION ||--o{ QUOTATION_EVENT : "has"
+    QUOTATION |o--o{ QUOTATION : "supersedes (rev n+1)"
+    QUOTATION |o--o| WORK_ORDER : "converted to / linked"
+
+    SERVICE_PRICE {
+        string id PK
+        string serviceId FK
+        enum priceType
+        decimal minPrice
+        decimal maxPrice
+        decimal fixedPrice
+        int warrantyDays
+        datetime effectiveFrom
+        datetime effectiveTo
+        enum status
+    }
+    PRICING_RULE {
+        string id PK
+        string code UK
+        enum type
+        json condition
+        enum adjustmentType
+        decimal value
+        enum appliesTo
+        enum stacking
+        decimal capPercent
+        enum status
+        datetime effectiveFrom
+        datetime effectiveTo
+    }
+    INSPECTION_FEE {
+        string id PK
+        string feeNumber UK
+        string serviceRequestId FK
+        string inspectionId FK
+        string workOrderId FK
+        string customerId FK
+        string propertyId FK
+        decimal amount
+        enum status
+        enum collectedBy
+        string deductedInQuotationId FK
+    }
+    QUOTATION {
+        string id PK
+        string quotationNumber UK
+        int revision
+        string supersedesId FK
+        string serviceRequestId FK
+        string inspectionFeeId FK
+        string customerId FK
+        string propertyId FK
+        string categoryId FK
+        string workOrderId FK
+        enum priority
+        enum status
+        datetime validUntil
+        enum decisionChannel
+        decimal subtotal
+        decimal surchargeTotal
+        decimal partsTotal
+        decimal inspectionFeeTotal
+        decimal discountTotal
+        decimal taxTotal
+        decimal grandTotal
+    }
+    QUOTATION_LINE {
+        string id PK
+        string quotationId FK
+        enum lineType
+        string serviceId FK
+        string inspectionFeeId FK
+        decimal quantity
+        decimal unitPrice
+        decimal internalCost
+        json priceSnapshot
+    }
+    QUOTATION_EVENT {
+        string id PK
+        string quotationId FK
+        string type
+        string userId
+    }
+```
+
+Notes:
+- `SERVICE_PRICE` — partial unique index: exactly one ACTIVE row per
+  service; edits close the old cycle and insert a successor.
+- `INSPECTION_FEE` — partial unique index: one PENDING/COLLECTED fee per
+  `serviceRequestId`; `deductedInQuotationId` unique = one-time deduction.
+- `QUOTATION` — `(quotationNumber, revision)` unique; `supersedesId`
+  builds the revision chain; totals Decimal(14,2) server-computed.
+- `WORK_ORDER` gains `quotationId` (unique), `executedWithoutApproval`,
+  `supplementalRequired` (commercial gates, PART 04 §10).
+- New sequence: `INF` (inspection fees) alongside the existing QUO/SR/INSP/WO.

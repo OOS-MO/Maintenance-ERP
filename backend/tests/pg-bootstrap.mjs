@@ -52,6 +52,9 @@ async function main() {
       password: "postgres",
       port: PORT,
       persistent: false,
+      // T5 (PART 04 §3): a UTF-8 database independent of the OS locale
+      // (Arabic text must never fail on a Windows test run).
+      initdbFlags: ["--encoding=UTF8", "--locale=C"],
     });
     await pg.initialise();
     await pg.start();

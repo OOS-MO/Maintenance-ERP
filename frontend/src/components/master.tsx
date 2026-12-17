@@ -52,7 +52,7 @@ export function useList<T>(base: string, defaultLimit = 10) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, qs, nonce]);
 
-  return { data, error, setError, page, setPage, q, setQ, filters, setFilters, reload };
+  return { data, error, setError, page, setPage, q, setQ, filters, setFilters, reload, limit: defaultLimit };
 }
 
 const TONES: Record<string, string> = {

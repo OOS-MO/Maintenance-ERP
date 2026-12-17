@@ -56,6 +56,9 @@ async function start() {
     password: PASSWORD,
     port: PORT,
     persistent: true,
+    // T5 (PART 04 §3, dev parity with tests/pg-bootstrap.mjs): a UTF-8
+    // cluster independent of the OS locale (Arabic text on Windows).
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
   });
 
   console.log("[dev-db] Starting embedded PostgreSQL…");

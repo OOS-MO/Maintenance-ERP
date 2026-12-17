@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
-import { api, uploadTo } from "../../api/client";
+import { api, openStoredFile, uploadTo } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { ConfirmDialog, ErrorBanner, Field, Modal, Spinner, SuccessBanner } from "../../components/ui";
 import { Chip, EmptyRow, PageHeader, fmtDate, fmtDateTime, humanize } from "../../components/master";
@@ -830,9 +830,9 @@ function DocumentsCard({
             {items.map((a) => (
               <tr key={a.id} className="hover:bg-slate-50">
                 <td className="table-td">
-                  <a className="font-medium text-blue-700 hover:underline" href={a.file.url} target="_blank" rel="noreferrer">
+                  <button type="button" className="text-left font-medium text-blue-700 hover:underline" onClick={() => openStoredFile(a.file.id, a.file.originalName)}>
                     {a.file.originalName}
-                  </a>
+                  </button>
                   {a.notes ? <p className="text-xs text-slate-400">{a.notes}</p> : null}
                 </td>
                 <td className="table-td whitespace-nowrap text-slate-500">{fmtBytes(a.file.sizeBytes)}</td>

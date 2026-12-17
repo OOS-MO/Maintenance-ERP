@@ -261,7 +261,7 @@ function StandaloneForm({
   useEffect(() => {
     api<{ items: CustomerOpt[] }>("/api/customers?limit=100&status=ACTIVE").then((r) => setCustomers(r.items)).catch(() => undefined);
     api<{ items: CategoryOpt[] }>("/api/services/categories?limit=100").then((r) => setCategories(r.items)).catch(() => undefined);
-    api<{ items: ServiceOpt[] }>("/api/services?limit=200").then((r) => setServices(r.items)).catch(() => undefined);
+    api<{ items: ServiceOpt[] }>("/api/services?limit=100").then((r) => setServices(r.items)).catch(() => undefined);
     api<{ items: UserOpt[] }>("/api/users?limit=100").then((r) => setUserOpts(r.items)).catch(() => undefined);
   }, []);
 

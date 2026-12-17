@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { makeApp, loginAdmin, auth } from "./helpers.js";
+import { makeApp, loginAdmin, auth, createSecondTenant, login } from "./helpers.js";
 
 let app: FastifyInstance;
 let admin: Awaited<ReturnType<typeof loginAdmin>>;
@@ -26,8 +26,8 @@ function multipartBody(field: string, filename: string, contentType: string, con
   return { body: Buffer.concat([header, content, footer]), contentType: `multipart/form-data; boundary=${boundary}` };
 }
 
-describe("secure file uploads", () => {
-  it("uploads a PNG, stores metadata and serves it back", async () => {
+describe("secure file uploads (T4: authenticated content only)", () => {
+  it("uploads a PNG and returns the authenticated content path", async () => {
     const { body, contentType } = multipartBody("file", "logo.png", "image/png", PNG);
     const res = await app.inject({
       method: "POST",
@@ -37,12 +37,10 @@ describe("secure file uploads", () => {
     });
     expect(res.statusCode).toBe(201);
     const stored = res.json();
+    // historical traceability key (never used for access control)
     expect(stored.url).toMatch(/^\/uploads\/[a-z0-9]+\.png$/i);
+    expect(stored.contentPath).toBe(`/api/files/${stored.id}/content`);
     expect(stored.originalName).toBe("logo.png");
-
-    const serve = await app.inject({ method: "GET", url: stored.url });
-    expect(serve.statusCode).toBe(200);
-    expect(serve.headers["content-type"]).toContain("image/png");
 
     const row = await app.prisma.storedFile.findFirstOrThrow({ where: { storageKey: stored.url.split("/").pop()! } });
     expect(row.mimeType).toBe("image/png");
@@ -59,5 +57,75 @@ describe("secure file uploads", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe("UNSUPPORTED_TYPE");
+  });
+
+  it("serves content to an authenticated user holding files.read", async () => {
+    const { body, contentType } = multipartBody("file", "photo.png", "image/png", PNG);
+    const up = await app.inject({
+      method: "POST",
+      url: "/api/files/upload",
+      headers: { ...auth(admin.accessToken), "content-type": contentType },
+      payload: body,
+    });
+    const stored = up.json();
+
+    const serve = await app.inject({
+      method: "GET",
+      url: `/api/files/${stored.id}/content`,
+      headers: auth(admin.accessToken),
+    });
+    expect(serve.statusCode).toBe(200);
+    expect(serve.headers["content-type"]).toContain("image/png");
+    expect(serve.headers["content-disposition"]).toContain("photo.png");
+    expect(Buffer.compare(serve.rawPayload, PNG)).toBe(0);
+  });
+
+  it("rejects anonymous content requests with 401 (T4 acceptance)", async () => {
+    const { body, contentType } = multipartBody("file", "anon.png", "image/png", PNG);
+    const up = await app.inject({
+      method: "POST",
+      url: "/api/files/upload",
+      headers: { ...auth(admin.accessToken), "content-type": contentType },
+      payload: body,
+    });
+    const stored = up.json();
+
+    const serve = await app.inject({ method: "GET", url: `/api/files/${stored.id}/content` });
+    expect(serve.statusCode).toBe(401);
+  });
+
+  it("no longer exposes /uploads/* publicly (static route removed)", async () => {
+    const { body, contentType } = multipartBody("file", "gone.png", "image/png", PNG);
+    const up = await app.inject({
+      method: "POST",
+      url: "/api/files/upload",
+      headers: { ...auth(admin.accessToken), "content-type": contentType },
+      payload: body,
+    });
+    const stored = up.json();
+
+    const oldPath = await app.inject({ method: "GET", url: stored.url });
+    expect(oldPath.statusCode).toBe(404);
+  });
+
+  it("hides other tenants' files: cross-tenant request -> 404 (T4 acceptance)", async () => {
+    const { body, contentType } = multipartBody("file", "secret.png", "image/png", PNG);
+    const up = await app.inject({
+      method: "POST",
+      url: "/api/files/upload",
+      headers: { ...auth(admin.accessToken), "content-type": contentType },
+      payload: body,
+    });
+    const stored = up.json();
+
+    const iso = await createSecondTenant(app, "files-t4");
+    const isoLogin = await login(app, iso.email, iso.password, iso.tenantSlug);
+
+    const serve = await app.inject({
+      method: "GET",
+      url: `/api/files/${stored.id}/content`,
+      headers: auth(isoLogin.accessToken),
+    });
+    expect(serve.statusCode).toBe(404);
   });
 });

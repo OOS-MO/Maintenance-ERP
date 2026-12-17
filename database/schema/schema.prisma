@@ -10,6 +10,13 @@
 
 generator client {
   provider = "prisma-client-js"
+  // T8 (PART 04 §3): the schema lives in database/schema/, so the
+  // default output resolves to the REPO-ROOT node_modules - a different
+  // client copy than the one backend TypeScript resolves. Pin the output
+  // to backend/node_modules so `@prisma/client` (a backend dependency)
+  // always re-exports THIS generated client, deterministically, on
+  // every platform.
+  output = "../../backend/node_modules/.prisma/client"
 }
 
 datasource db {
@@ -63,6 +70,13 @@ model Tenant {
   workVerifications     WorkVerification[]
   workExecutions        WorkExecution[]
   completionChecklistItems CompletionChecklistItem[]
+  // PART 04 - commercial layer
+  servicePrices   ServicePrice[]
+  pricingRules    PricingRule[]
+  inspectionFees  InspectionFee[]
+  quotations      Quotation[]
+  quotationLines  QuotationLine[]
+  quotationEvents QuotationEvent[]
 }
 
 // ------------------------- Identity & Access -------------------------
@@ -96,6 +110,10 @@ model User {
   coordinatedWorkOrders WorkOrder[]      @relation("WorkOrderCoordinator")
   approvedWorkOrders   WorkOrder[]       @relation("WorkOrderApprover")
   executionEvents      ExecutionEvent[]  @relation("ExecutionEventUser")
+  // PART 04 - commercial layer
+  recordedQuotationDecisions  Quotation[]     @relation("QuotationDecisionRecorder")
+  internallyApprovedQuotations Quotation[]    @relation("QuotationInternalApprover")
+  quotationEvents             QuotationEvent[] @relation("QuotationEventUser")
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -259,6 +277,9 @@ model StoredFile {
 
   tenant      Tenant       @relation(fields: [tenantId], references: [id])
   attachments Attachment[]
+  // PART 04 - commercial layer
+  quotationDecisionEvidence Quotation[]     @relation("QuotationDecisionEvidence")
+  quotationLineInvoices     QuotationLine[] @relation("QuotationLineSupplierInvoice")
 
   @@index([tenantId])
 }
@@ -317,6 +338,9 @@ model Customer {
   // PART 03 - operations
   serviceRequests ServiceRequest[]
   workOrders      WorkOrder[]
+  // PART 04 - commercial layer
+  inspectionFees InspectionFee[] @relation("CustomerInspectionFees")
+  quotations     Quotation[]     @relation("CustomerQuotations")
 
   @@unique([tenantId, code])
   @@unique([tenantId, externalWhatsappId])
@@ -370,6 +394,9 @@ model Property {
   // PART 03 - operations
   serviceRequests ServiceRequest[]
   workOrders      WorkOrder[]
+  // PART 04 - commercial layer
+  inspectionFees InspectionFee[] @relation("PropertyInspectionFees")
+  quotations     Quotation[]     @relation("PropertyQuotations")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -482,6 +509,8 @@ model Technician {
   scheduleSlots        WorkOrderSchedule[]
   executions           WorkExecution[]      @relation("ExecutionTechnician")
   executionEvents      ExecutionEvent[]     @relation("ExecutionEventTechnician")
+  // PART 04 - commercial layer (fees collected on the company's behalf)
+  collectedInspectionFees InspectionFee[] @relation("TechnicianCollectedFees")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -684,6 +713,8 @@ model Supplier {
   tenant   Tenant            @relation(fields: [tenantId], references: [id])
   contacts SupplierContact[]
   items    InventoryItem[]
+  // PART 04 - commercial layer
+  quotationLines QuotationLine[] @relation("SupplierQuotationLines")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -739,6 +770,9 @@ model ServiceCategory {
   inspections              Inspection[]
   workOrders               WorkOrder[]
   completionChecklistItems CompletionChecklistItem[]
+  // PART 04 - commercial layer
+  inspectionFees InspectionFee[] @relation("CategoryInspectionFees")
+  quotations     Quotation[]     @relation("CategoryQuotations")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -766,6 +800,11 @@ model Service {
   // PART 03 - operations
   serviceRequests ServiceRequest[]
   workOrders      WorkOrder[]
+  // PART 04 - commercial layer
+  prices         ServicePrice[]  @relation("ServicePrices")
+  inspectionFees InspectionFee[] @relation("ServiceInspectionFees")
+  quotations     Quotation[]     @relation("ServiceQuotations")
+  quotationLines QuotationLine[] @relation("ServiceQuotationLines")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -881,6 +920,8 @@ model InventoryItem {
   category          ItemCategory  @relation(fields: [categoryId], references: [id])
   uom               UnitOfMeasure @relation(fields: [uomId], references: [id])
   preferredSupplier Supplier?     @relation(fields: [preferredSupplierId], references: [id])
+  // PART 04 - commercial layer (no stock movement in this PART)
+  quotationLines QuotationLine[] @relation("InventoryItemQuotationLines")
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -901,6 +942,11 @@ enum AttachmentEntityType {
   WORK_ORDER
   EXECUTION
   COMPLETION
+  // PART 04 - commercial entities
+  QUOTATION
+  QUOTATION_DECISION
+  INSPECTION_FEE
+  PRICE_LIST
 }
 
 // Photo/document classification for operational attachments
@@ -913,6 +959,9 @@ enum AttachmentCategory {
   DURING
   AFTER
   REPORT
+  // PART 04 - commercial categories
+  CUSTOMER_APPROVAL
+  SUPPLIER_INVOICE
 }
 
 // Polymorphic link between a StoredFile and a master-data entity.
@@ -1016,6 +1065,9 @@ model ServiceRequest {
   service     Service?      @relation(fields: [serviceId], references: [id])
   inspections Inspection[]
   workOrders  WorkOrder[]
+  // PART 04 - commercial layer
+  inspectionFees InspectionFee[] @relation("RequestInspectionFees")
+  quotations     Quotation[]
 
   @@unique([tenantId, requestNumber])
   @@index([tenantId, status])
@@ -1076,6 +1128,8 @@ model Inspection {
   inspector     User            @relation("InspectionInspector", fields: [inspectorId], references: [id])
   requiredCategory ServiceCategory? @relation(fields: [requiredCategoryId], references: [id])
   skills        InspectionSkill[]
+  // PART 04 - commercial layer
+  inspectionFees InspectionFee[] @relation("InspectionInspectionFees")
 
   @@unique([tenantId, inspectionNumber])
   @@index([tenantId, serviceRequestId])
@@ -1150,6 +1204,17 @@ model WorkOrder {
   internalNotes             String?
   status                    WorkOrderStatus  @default(DRAFT)
   approvalReference         String?
+  // PART 04 - commercial layer
+  // the approved quotation this work order was created from (or linked
+  // to when created earlier, e.g. the emergency exception)
+  quotationId               String?           @unique
+  // audited emergency exception (§9): execution started before
+  // quotation approval - drives the "unapproved executed jobs" list
+  executedWithoutApproval       Boolean  @default(false)
+  executedWithoutApprovalReason String?
+  // supplemental-quotation gate (§9): ADDITIONAL_WORK_REQUIRED sets
+  // this; cleared when the supplemental quotation decision is recorded
+  supplementalRequired       Boolean  @default(false)
   approvedBy                String?
   approvalDate              DateTime?
   cancellationReason        String?
@@ -1175,6 +1240,11 @@ model WorkOrder {
   events          ExecutionEvent[]
   completion      WorkCompletion?
   verifications   WorkVerification[]
+  // PART 04 - commercial layer
+  quotation                Quotation?       @relation("WorkOrderQuotation", fields: [quotationId], references: [id])
+  quotations               Quotation[]      @relation("QuotationWorkOrder")
+  addendumQuotations       Quotation[]      @relation("QuotationAddendumOf")
+  inspectionFees           InspectionFee[] @relation("WorkOrderInspectionFees")
 
   @@unique([tenantId, workOrderNumber])
   @@index([tenantId, status])
@@ -1187,6 +1257,8 @@ model WorkOrder {
   @@index([tenantId, actualStartDate])
   @@index([tenantId, actualCompletionDate])
   @@index([primaryTechnicianId])
+  @@index([quotationId])
+  @@index([executedWithoutApproval])
   @@index([coordinatorId])
 }
 
@@ -1419,4 +1491,371 @@ model CompletionChecklistItem {
 
   @@unique([tenantId, categoryId, label])
   @@index([tenantId, categoryId, isActive])
+}
+
+// ============================================================
+// PART 04 - SERVICES PRICING & QUOTATIONS (commercial layer)
+// ============================================================
+// A quotation is the ONLY source of a billable price. Money is stored
+// as Decimal(14,2) amounts with the currency code next to every
+// amount; quantities Decimal(12,3); tax rates Decimal(5,2); exchange
+// rates Decimal(18,8). No invoicing, accounting, stock or payroll
+// logic in this PART (PART 04 §15).
+
+enum ServicePriceType {
+  FIXED
+  RANGE
+  ON_INSPECTION
+  NOT_PRICED
+}
+
+enum ServicePriceStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PricingRuleType {
+  PRIORITY_SURCHARGE
+  TIME_WINDOW_SURCHARGE
+  CATEGORY_MULTIPLIER
+  CUSTOMER_SURCHARGE
+}
+
+enum PricingRuleStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PricingAdjustmentType {
+  PERCENT
+  FIXED
+}
+
+enum PricingAppliesTo {
+  SERVICE_TOTAL
+  PARTS
+  LINE
+}
+
+enum PricingStacking {
+  SUM
+  MAX
+}
+
+// Published price for one service as an immutable period row
+// [effectiveFrom, effectiveTo). Editing closes the current row and
+// inserts a new one - past-dated rows are never updated in place.
+// Overlap prevention per (tenant, service) among ACTIVE periods is a
+// transaction-scoped advisory lock + re-check (documented decision
+// D2 in PART04_PRE_IMPLEMENTATION_REVIEW.md).
+model ServicePrice {
+  id            String            @id @default(cuid())
+  tenantId      String
+  serviceId     String
+  priceType     ServicePriceType
+  basePrice     Decimal?          @db.Decimal(14, 2)
+  minPrice      Decimal?          @db.Decimal(14, 2)
+  maxPrice      Decimal?          @db.Decimal(14, 2)
+  currency      String            @default("EGP")
+  warrantyDays  Int?
+  includesVat   Boolean           @default(false)
+  notes         String?
+  status        ServicePriceStatus @default(ACTIVE)
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  createdBy     String?
+  updatedBy     String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  service Service @relation("ServicePrices", fields: [serviceId], references: [id])
+
+  @@index([tenantId, serviceId, status])
+  @@index([tenantId, status])
+  @@index([serviceId])
+}
+
+// Surcharge rules (urgent priority, time windows, category
+// multipliers, customer surcharges). NO rules are seeded - the Gouna
+// plan defaults (+30% urgent, evening/Friday/holiday) live in the
+// `pricing.surcharges` settings and apply only where no explicit
+// rule of the same type matched (decision D12).
+model PricingRule {
+  id              String            @id @default(cuid())
+  tenantId        String
+  code            String
+  nameEn          String
+  nameAr          String?
+  type            PricingRuleType
+  condition       Json?
+  adjustmentType  PricingAdjustmentType @default(PERCENT)
+  value           Decimal           @db.Decimal(14, 2)
+  appliesTo       PricingAppliesTo  @default(SERVICE_TOTAL)
+  stacking        PricingStacking   @default(SUM)
+  capPercent      Decimal?          @db.Decimal(5, 2)
+  status          PricingRuleStatus  @default(ACTIVE)
+  effectiveFrom   DateTime          @default(now())
+  effectiveTo    DateTime?
+  createdBy       String?
+  updatedBy       String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, type])
+}
+
+enum InspectionFeeStatus {
+  PENDING
+  COLLECTED
+  DEDUCTED
+  WAIVED
+  CANCELLED
+}
+
+enum FeeCollector {
+  COMPANY
+  TECHNICIAN
+}
+
+// Layer 1 of the Gouna price model (ma'ayana): the published
+// inspection fee. Company revenue regardless of who collects it;
+// when a technician collects, the row is the clearing payload for the
+// Accounting PART (no journal entries in PART 04).
+model InspectionFee {
+  id                   String              @id @default(cuid())
+  tenantId             String
+  feeNumber            String
+  serviceRequestId     String?
+  inspectionId         String?
+  workOrderId          String?
+  customerId           String
+  propertyId           String
+  categoryId           String
+  serviceId            String?
+  amount               Decimal             @db.Decimal(14, 2)
+  currency             String              @default("EGP")
+  status               InspectionFeeStatus @default(PENDING)
+  collectedBy          FeeCollector?
+  technicianId         String?
+  collectionReference  String?
+  collectedAt          DateTime?
+  // one-time deduction link (transactional, advisory-locked)
+  deductedInQuotationId String?            @unique
+  waivedReason         String?
+  waivedBy             String?
+  notes                String?
+  createdBy            String?
+  updatedBy            String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  tenant             Tenant             @relation(fields: [tenantId], references: [id])
+  serviceRequest     ServiceRequest?    @relation("RequestInspectionFees", fields: [serviceRequestId], references: [id])
+  inspection         Inspection?        @relation("InspectionInspectionFees", fields: [inspectionId], references: [id])
+  workOrder          WorkOrder?         @relation("WorkOrderInspectionFees", fields: [workOrderId], references: [id])
+  customer           Customer           @relation("CustomerInspectionFees", fields: [customerId], references: [id])
+  property           Property           @relation("PropertyInspectionFees", fields: [propertyId], references: [id])
+  category           ServiceCategory    @relation("CategoryInspectionFees", fields: [categoryId], references: [id])
+  service            Service?           @relation("ServiceInspectionFees", fields: [serviceId], references: [id])
+  technician         Technician?        @relation("TechnicianCollectedFees", fields: [technicianId], references: [id])
+  deductedInQuotation Quotation?        @relation("FeeDeductedInQuotation", fields: [deductedInQuotationId], references: [id])
+  includedInQuotations Quotation[]      @relation("QuotationInspectionFee")
+  quotationLines     QuotationLine[]    @relation("QuotationLineInspectionFee")
+
+  @@unique([tenantId, feeNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, serviceRequestId])
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, categoryId])
+  @@index([inspectionId])
+  @@index([technicianId])
+  @@index([deductedInQuotationId])
+}
+
+enum QuotationStatus {
+  DRAFT
+  PENDING_INTERNAL_APPROVAL
+  READY_TO_SEND
+  SENT
+  CUSTOMER_APPROVED
+  CUSTOMER_REJECTED
+  EXPIRED
+  CANCELLED
+  SUPERSEDED
+  CONVERTED_TO_WORK_ORDER
+}
+
+enum QuotationLineType {
+  SERVICE
+  LABOR
+  PART
+  INSPECTION_FEE
+  SURCHARGE
+  DISCOUNT
+  OTHER
+}
+
+enum DecisionChannel {
+  PHONE
+  WHATSAPP
+  EMAIL
+  SMS
+  IN_PERSON
+  OTHER
+}
+
+// Central commercial document. After SENT the row is immutable -
+// changes create revision n+1 (supersedesId chain, old row flips to
+// SUPERSEDED). Unique (tenantId, quotationNumber, revision) plus an
+// advisory lock make the increment concurrency-safe (decision D6).
+model Quotation {
+  id                    String            @id @default(cuid())
+  tenantId              String
+  quotationNumber       String
+  revision              Int               @default(1)
+  supersedesId          String?
+  serviceRequestId      String?
+  inspectionFeeId       String?           @unique
+  customerId            String
+  propertyId            String
+  unit                  String?
+  categoryId            String
+  serviceId             String?
+  // main linked work order (set at conversion) / addendum target
+  workOrderId           String?
+  addendumOfWorkOrderId String?
+  priority              RequestPriority   @default(NORMAL)
+  scheduledFor          DateTime?
+  currency              String            @default("EGP")
+  exchangeRate          Decimal?          @db.Decimal(18, 8)
+  grandTotalBase        Decimal           @default(0) @db.Decimal(14, 2)
+  status                QuotationStatus   @default(DRAFT)
+  validUntil            DateTime
+  sentAt                DateTime?
+  // human-recorded customer decision (never automatic)
+  decisionChannel       DecisionChannel?
+  decisionContactName   String?
+  decisionReason        String?
+  decisionEvidenceFileId String?
+  decisionRecordedBy    String?
+  customerDecisionAt    DateTime?
+  notesInternal         String?
+  notesCustomer         String?
+  terms                 String?
+  warrantyDays          Int?
+  // server-computed totals - never trusted from the client
+  subtotal              Decimal           @default(0) @db.Decimal(14, 2)
+  surchargeTotal        Decimal           @default(0) @db.Decimal(14, 2)
+  partsTotal            Decimal           @default(0) @db.Decimal(14, 2)
+  inspectionFeeTotal    Decimal           @default(0) @db.Decimal(14, 2)
+  discountTotal         Decimal           @default(0) @db.Decimal(14, 2)
+  taxTotal              Decimal           @default(0) @db.Decimal(14, 2)
+  grandTotal            Decimal           @default(0) @db.Decimal(14, 2)
+  internalApprovalRequired Boolean        @default(false)
+  internalApprovedBy    String?
+  internalApprovedAt    DateTime?
+  createdBy             String?
+  updatedBy             String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  deletedAt             DateTime?
+
+  tenant                  Tenant           @relation(fields: [tenantId], references: [id])
+  supersedes              Quotation?       @relation("QuotationRevisions", fields: [supersedesId], references: [id])
+  supersededBy            Quotation[]      @relation("QuotationRevisions")
+  serviceRequest          ServiceRequest?  @relation(fields: [serviceRequestId], references: [id])
+  inspectionFee           InspectionFee?   @relation("QuotationInspectionFee", fields: [inspectionFeeId], references: [id])
+  customer                Customer         @relation("CustomerQuotations", fields: [customerId], references: [id])
+  property                Property         @relation("PropertyQuotations", fields: [propertyId], references: [id])
+  category                ServiceCategory  @relation("CategoryQuotations", fields: [categoryId], references: [id])
+  service                 Service?         @relation("ServiceQuotations", fields: [serviceId], references: [id])
+  workOrder               WorkOrder?       @relation("QuotationWorkOrder", fields: [workOrderId], references: [id])
+  addendumOfWorkOrder     WorkOrder?       @relation("QuotationAddendumOf", fields: [addendumOfWorkOrderId], references: [id])
+  decisionEvidenceFile    StoredFile?      @relation("QuotationDecisionEvidence", fields: [decisionEvidenceFileId], references: [id])
+  // the work order created from this quotation (conversion, §9)
+  convertedWorkOrder      WorkOrder?       @relation("WorkOrderQuotation")
+  // back-link written transactionally at fee deduction time (§7)
+  deductedFee             InspectionFee?    @relation("FeeDeductedInQuotation")
+  decisionRecordedByUser  User?            @relation("QuotationDecisionRecorder", fields: [decisionRecordedBy], references: [id])
+  internalApprovedByUser  User?            @relation("QuotationInternalApprover", fields: [internalApprovedBy], references: [id])
+  lines                   QuotationLine[]
+  events                  QuotationEvent[]
+
+  @@unique([tenantId, quotationNumber, revision])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, serviceRequestId])
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, validUntil])
+  @@index([tenantId, categoryId])
+  @@index([tenantId, createdAt])
+  @@index([workOrderId])
+  @@index([addendumOfWorkOrderId])
+  @@index([supersedesId])
+  @@index([tenantId, quotationNumber])
+}
+
+// Commercial line. `internalCost` NEVER appears in customer-facing or
+// print payloads. `priceSnapshot` freezes the resolved price + applied
+// rules + the technician's final price at creation time - quotations
+// never read live prices afterwards.
+model QuotationLine {
+  id                     String           @id @default(cuid())
+  tenantId               String
+  quotationId            String
+  lineType               QuotationLineType
+  serviceId              String?
+  inventoryItemId        String?
+  inspectionFeeId        String?
+  description            String
+  quantity               Decimal          @default(1) @db.Decimal(12, 3)
+  unitPrice              Decimal          @default(0) @db.Decimal(14, 2)
+  lineTotal              Decimal          @default(0) @db.Decimal(14, 2)
+  priceSnapshot          Json?
+  supplierId             String?
+  supplierInvoiceFileId  String?
+  internalCost           Decimal?         @db.Decimal(14, 2)
+  taxRate                Decimal?         @db.Decimal(5, 2)
+  sortOrder              Int              @default(0)
+
+  tenant              Tenant          @relation(fields: [tenantId], references: [id])
+  quotation            Quotation       @relation(fields: [quotationId], references: [id])
+  service              Service?        @relation("ServiceQuotationLines", fields: [serviceId], references: [id])
+  inventoryItem        InventoryItem?  @relation("InventoryItemQuotationLines", fields: [inventoryItemId], references: [id])
+  inspectionFee        InspectionFee?   @relation("QuotationLineInspectionFee", fields: [inspectionFeeId], references: [id])
+  supplier             Supplier?       @relation("SupplierQuotationLines", fields: [supplierId], references: [id])
+  supplierInvoiceFile  StoredFile?      @relation("QuotationLineSupplierInvoice", fields: [supplierInvoiceFileId], references: [id])
+
+  @@index([tenantId, quotationId])
+  @@index([quotationId, sortOrder])
+  @@index([serviceId])
+  @@index([inventoryItemId])
+  @@index([inspectionFeeId])
+}
+
+// Append-only quotation history (same pattern as PART 03
+// ExecutionEvent): never mutated or deleted; corrections are new
+// events.
+model QuotationEvent {
+  id          String    @id @default(cuid())
+  tenantId    String
+  quotationId String
+  type        String
+  userId      String?
+  notes       String?
+  metadata    Json?
+  createdAt   DateTime  @default(now())
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  quotation Quotation @relation(fields: [quotationId], references: [id])
+  user      User?     @relation("QuotationEventUser", fields: [userId], references: [id])
+
+  @@index([tenantId, quotationId])
+  @@index([tenantId, createdAt])
 }

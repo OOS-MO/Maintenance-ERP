@@ -5,7 +5,7 @@
 // storage keys, metadata persisted in StoredFile.
 // ============================================================
 import type { FastifyInstance } from "fastify";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { ulid } from "ulidx";
 import { AppError } from "../plugins/errors.js";
@@ -52,10 +52,29 @@ export async function storeUpload(
       tenantId,
       originalName: file.filename,
       storageKey,
+      // T4: the URL is retained for traceability only; actual content
+      // is served by the authenticated GET /api/files/:id/content.
       url: `/uploads/${storageKey}`,
       mimeType: file.mimetype,
       sizeBytes: buffer.byteLength,
       uploadedBy,
     },
   });
+}
+
+/** T4 (PART 04 §3): read stored content through the same storage
+ * abstraction (local-disk driver now; S3-compatible driver later).
+ * `file` must already be tenant-verified by the caller. */
+export async function readStoredContent(
+  file: { storageKey: string; mimeType: string; originalName: string }
+): Promise<Buffer> {
+  const target = path.join(env.uploadDirAbs, file.storageKey);
+  if (!target.startsWith(env.uploadDirAbs)) {
+    throw new AppError(404, "NOT_FOUND", "File not found");
+  }
+  try {
+    return await readFile(target);
+  } catch {
+    throw new AppError(404, "NOT_FOUND", "File content is no longer available");
+  }
 }

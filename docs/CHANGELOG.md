@@ -1,5 +1,100 @@
 # CHANGELOG — OOS Maintenance ERP
 
+## 0.4.0 — PART 04: Services Pricing & Quotations (2026-12-17)
+
+### Added
+- **Service Prices (§2)**: immutable price-period rows per service
+  (FIXED/RANGE/ON_INSPECTION/NOT_PRICED, warranty days, effective
+  period); editing closes the old cycle and inserts a new row in one
+  transaction (partial unique index: one ACTIVE price per service);
+  concurrent publication serialized by an advisory lock;
+  `GET /api/pricing/price-list` + bilingual printable view.
+- **Inspection Fees (§3)**: INF-numbered fees with PENDING → COLLECTED →
+  DEDUCTED/WAIVED/CANCELLED lifecycle, per-service/category/default
+  amounts (Settings → Pricing), one-active-fee-per-request partial
+  unique index, one-time quotation deduction (advisory lock + unique
+  `deductedInQuotationId`), auto-deduction lines exempt from the
+  discount cap.
+- **Pricing Rules Engine (§6)**: pure deterministic evaluator with four
+  rule types (PRIORITY_SURCHARGE, TIME_WINDOW_SURCHARGE,
+  CATEGORY_MULTIPLIER, CUSTOMER_SURCHARGE), PERCENT/FIXED adjustments,
+  SUM/MAX stacking, per-rule and global caps, company-timezone
+  boundaries; explicit rule rows override the configurable settings
+  defaults (Gouna plan: urgent +30 % — configuration, never code);
+  stateless `POST /api/pricing/rules/evaluate` preview used by the
+  quotation form.
+- **Quotations (§7)**: QUO-numbered commercial documents with 10-status
+  server-enforced state machine, revision chain (rev n+1 supersedes rev
+  n in one advisory-locked transaction), lazy expiry (`validUntil`
+  evaluated on read/transition), immutable after SENT, seven line types
+  with full `priceSnapshot` provenance (list price, matched rules,
+  technician final price within RANGE, out-of-range justification),
+  server-computed Decimal(14,2) totals (HALF_UP) — client totals are
+  ignored; `internalCost` stored but never printed.
+- **Customer decision & conversion (§8)**: human-recorded decisions only
+  (channel, contact, reason, evidence file); conversion creates/links a
+  work order with `approvalReference`/`quotationId`/`approvedBy`, flips
+  the linked request APPROVED_FOR_EXECUTION → CONVERTED_TO_WORK_ORDER,
+  duplicate conversion rejected, concurrent double conversion leaves
+  exactly one WO.
+- **Commercial approval workflow (§10)**: auto handoff of a linked
+  request to PENDING_COMMERCIAL_APPROVAL on quotation submit/send;
+  customer approval flips it to APPROVED_FOR_EXECUTION; authorized
+  zero-charge waiver with mandatory reason; four-eyes principle
+  (internal approver ≠ creator when `segregationOfDuties` is on);
+  execution gate (no execution without approved quotation) with the
+  documented EMERGENCY exception (`executedWithoutApproval` stamp +
+  reason + dashboard listing for retroactive closure); supplemental-work
+  completion block until an addendum quotation is approved.
+- **Commercial dashboard (§11)**: quotation status counts, monthly
+  quoted vs converted value, pending decisions, overdue quotations,
+  executed-without-approval work orders, inspection-fee collection
+  stats, quoted vs realized variance per completed WO.
+- **Settings → Pricing**: surcharge defaults (urgent/evening/Friday/
+  holiday percents, evening window, holidays list, caps, urgent
+  priorities, same-day-only), quotation policy (validity days, auto-send
+  threshold, max discount, segregation of duties, rounding, tax display),
+  inspection-fee policy, billing gates.
+- **New permissions & role**: `pricing.view/manage/rules.manage`,
+  `inspection_fees.view/record_collection/waive`,
+  `quotations.create/view/update/submit_internal/approve_internal/send/
+  customer_decision.record/revise/cancel/convert/export/waive`,
+  `commercial_dashboard.view`, and the `COMMERCIAL_OFFICER` role; seed
+  catalog is upsert-only for ADMIN (never removes granted permissions).
+- **Files**: authenticated downloads (`GET /api/files/:id/content`);
+  the public `/uploads` static mount was removed (T4 security fix).
+- **Frontend**: Commercial navigation group (Dashboard, Quotations, Price
+  List, Pricing Rules, Inspection Fees), quotation form with live rules
+  preview + RANGE handling + fee deduction, quotation detail with
+  timeline/decision/revise/convert/bilingual print, commercial panels on
+  the request and work-order detail pages, pricing tab in Settings.
+- **Documentation**: PRICE_LIST_GUIDE, INSPECTION_FEES, PRICING_RULES,
+  QUOTATION_RULES, COMMERCIAL_APPROVAL_WORKFLOW (+ updated
+  SECURITY/API/ERD/TEST_REPORT).
+- **Tests**: 73 new tests — 6 new suites (commercial-rules 21, quotations
+  14, pricing 10, part04-security 10, inspection-fees 8,
+  part04-integration 6) plus 4 net additions to existing suites; full
+  suite 31 files / 243 tests passing.
+
+### Fixed (technical debt from the baseline)
+- T1 cross-platform embedded-Postgres testing (no root required),
+  T2 seed dependency ordering, T3 UTF-8 initdb locale, T4 authenticated
+  file downloads, T5 revoked-session checks on file content, T6
+  timezone-aware document-number resets, T7 Prisma client output path
+  pinned, T8 dev-db lock file.
+
+### Browser E2E (real Chromium against the Vite SPA)
+- Full commercial chain verified end-to-end: customer → property →
+  service + price → service request → quotation (urgent +30 % rule
+  resolved 250 → 325 EGP server-side) → internal approval → sent →
+  customer acceptance → conversion to work order; second pass with a
+  request-linked quotation verified the PENDING_COMMERCIAL_APPROVAL →
+  APPROVED_FOR_EXECUTION → CONVERTED_TO_WORK_ORDER request chain and
+  both linkage directions (WO ↔ QUO panels).
+- Found + fixed during E2E: five frontend pages requested
+  `GET /api/services?limit=200` against the backend's 100-row page cap
+  (400 VALIDATION_ERROR, empty service dropdowns) — now `limit=100`.
+
 ## 0.3.0 — PART 03: Operations Management (2026-12-17)
 
 ### Added

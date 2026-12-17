@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api, uploadFile } from "../api/client";
+import { api, uploadFile, fetchStoredObjectUrl, fileContentId } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { ErrorBanner, Spinner, SuccessBanner } from "../components/ui";
+import { useCatalog } from "../components/master";
+import { PRIORITIES } from "../components/commercial";
 
-type Module = "company" | "branding" | "currency" | "tax" | "payments" | "auth";
+type Module = "company" | "branding" | "currency" | "tax" | "payments" | "auth" | "pricing";
 type Settings = Record<string, Record<string, unknown>>;
 
 interface Sequence {
@@ -20,6 +22,7 @@ const TABS = [
   { id: "security", label: "Security" },
   { id: "numbering", label: "Document Numbering" },
   { id: "financial", label: "Financial" },
+  { id: "pricing", label: "Pricing" },
 ] as const;
 
 export default function SettingsPage() {
@@ -119,6 +122,7 @@ export default function SettingsPage() {
       {tab === "financial" ? (
         <FinancialTab settings={settings} canManage={canManage} busy={busy} onSave={(m, v) => saveModule(m, v)} />
       ) : null}
+      {tab === "pricing" ? <PricingTab canManage={canManage} busy={busy} onSave={(v) => saveModule("pricing", v)} /> : null}
     </div>
   );
 }
@@ -153,6 +157,28 @@ function CompanyTab({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const logoUrl = String(company.logoUrl ?? "");
+  // T4: stored logos live behind the authenticated file endpoint;
+  // render through a temporary object URL fetched with the Bearer token.
+  const [logoObjectUrl, setLogoObjectUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    let created: string | null = null;
+    const id = fileContentId(logoUrl);
+    if (!id) {
+      setLogoObjectUrl(null);
+      return;
+    }
+    fetchStoredObjectUrl(id)
+      .then((u) => {
+        created = u;
+        if (live) setLogoObjectUrl(u);
+      })
+      .catch(() => live && setLogoObjectUrl(null));
+    return () => {
+      live = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [logoUrl]);
 
   const set = (k: string) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -161,7 +187,7 @@ function CompanyTab({
     setUploadError(null);
     try {
       const uploaded = await uploadFile(file);
-      await api("/api/settings/company", { method: "PUT", body: JSON.stringify({ ...form, logoUrl: uploaded.url }) });
+      await api("/api/settings/company", { method: "PUT", body: JSON.stringify({ ...form, logoUrl: uploaded.contentPath }) });
       onLogoSaved();
     } catch (e) {
       setUploadError((e as Error).message);
@@ -179,7 +205,9 @@ function CompanyTab({
       }}
     >
       <div className="mb-4 flex items-center gap-4">
-        {logoUrl ? <img src={logoUrl} alt="Company logo" className="h-16 w-16 rounded border border-slate-200 object-contain p-1" /> : null}
+        {logoObjectUrl || (logoUrl && !logoUrl.startsWith("/api/files/") && !logoUrl.startsWith("/uploads/") ? logoUrl : null) ? (
+          <img src={logoObjectUrl ?? logoUrl} alt="Company logo" className="h-16 w-16 rounded border border-slate-200 object-contain p-1" />
+        ) : null}
         <div>
           <span className="label">Company logo</span>
           <input
@@ -496,5 +524,435 @@ function FinancialTab({
         </div>
       </form>
     </div>
+  );
+}
+
+// ---------------- Pricing (PART 04) ----------------
+// One GET / one PUT for the whole module: {inspectionFees, surcharges,
+// quotations, billing} - every commercial policy value is configuration.
+interface PricingModuleData {
+  inspectionFees: { defaultAmount: number | null; byCategory: Record<string, number>; byService: Record<string, number>; deductible: boolean; refundable: boolean; currency: string };
+  surcharges: {
+    urgentPercent: number;
+    urgentPriorities: string[];
+    sameDayOnly: boolean;
+    eveningPercent: number;
+    eveningFrom: string;
+    eveningTo: string;
+    fridayPercent: number;
+    holidayPercent: number;
+    holidays: string[];
+    capPercent: number | null;
+  };
+  quotations: {
+    validityDays: number;
+    autoSendMaxAmount: number;
+    segregationOfDuties: boolean;
+    maxDiscountPercent: number;
+    autoSendDiscountLimit: number;
+    rounding: "HALF_UP" | "HALF_EVEN" | "DOWN";
+    showTaxOnQuotation: boolean;
+  };
+  billing: {
+    requireApprovalBeforeExecution: boolean;
+    enforceUrgentSameDay: boolean;
+    unapprovedExecutionWarningDays: number;
+    blockCompletionOnAdditionalWork: boolean;
+  };
+}
+
+interface AmountRow {
+  key: number;
+  id: string;
+  amount: string;
+}
+
+let pricingRowSeq = 1;
+const amountRowsFrom = (map: Record<string, number> | undefined): AmountRow[] =>
+  Object.entries(map ?? {}).map(([id, amount]) => ({ key: pricingRowSeq++, id, amount: String(amount) }));
+
+function PricingTab({ canManage, busy, onSave }: { canManage: boolean; busy: boolean; onSave: (v: Record<string, unknown>) => void }) {
+  const [data, setData] = useState<PricingModuleData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const categories = useCatalog<{ id: string; code: string; nameEn: string }>("/api/services/categories?limit=100");
+  const services = useCatalog<{ id: string; code: string; nameEn: string }>("/api/services?limit=100");
+
+  const [defaultAmount, setDefaultAmount] = useState("");
+  const [deductible, setDeductible] = useState(true);
+  const [refundable, setRefundable] = useState(false);
+  const [feeCurrency, setFeeCurrency] = useState("EGP");
+  const [byCategoryRows, setByCategoryRows] = useState<AmountRow[]>([]);
+  const [byServiceRows, setByServiceRows] = useState<AmountRow[]>([]);
+
+  const [urgentPercent, setUrgentPercent] = useState(0);
+  const [urgentPriorities, setUrgentPriorities] = useState<string[]>([]);
+  const [sameDayOnly, setSameDayOnly] = useState(true);
+  const [eveningPercent, setEveningPercent] = useState(0);
+  const [eveningFrom, setEveningFrom] = useState("18:00");
+  const [eveningTo, setEveningTo] = useState("23:59");
+  const [fridayPercent, setFridayPercent] = useState(0);
+  const [holidayPercent, setHolidayPercent] = useState(0);
+  const [holidaysText, setHolidaysText] = useState("");
+  const [capPercent, setCapPercent] = useState("");
+
+  const [validityDays, setValidityDays] = useState(14);
+  const [autoSendMaxAmount, setAutoSendMaxAmount] = useState(0);
+  const [segregationOfDuties, setSegregationOfDuties] = useState(true);
+  const [maxDiscountPercent, setMaxDiscountPercent] = useState(0);
+  const [autoSendDiscountLimit, setAutoSendDiscountLimit] = useState(0);
+  const [rounding, setRounding] = useState<"HALF_UP" | "HALF_EVEN" | "DOWN">("HALF_UP");
+  const [showTaxOnQuotation, setShowTaxOnQuotation] = useState(true);
+
+  const [requireApprovalBeforeExecution, setRequireApprovalBeforeExecution] = useState(true);
+  const [enforceUrgentSameDay, setEnforceUrgentSameDay] = useState(false);
+  const [unapprovedExecutionWarningDays, setUnapprovedExecutionWarningDays] = useState(3);
+  const [blockCompletionOnAdditionalWork, setBlockCompletionOnAdditionalWork] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    api<PricingModuleData>("/api/settings/pricing")
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        setDefaultAmount(d.inspectionFees?.defaultAmount === null || d.inspectionFees?.defaultAmount === undefined ? "" : String(d.inspectionFees.defaultAmount));
+        setDeductible(d.inspectionFees?.deductible ?? true);
+        setRefundable(d.inspectionFees?.refundable ?? false);
+        setFeeCurrency(d.inspectionFees?.currency ?? "EGP");
+        setByCategoryRows(amountRowsFrom(d.inspectionFees?.byCategory));
+        setByServiceRows(amountRowsFrom(d.inspectionFees?.byService));
+        const s = d.surcharges;
+        if (s) {
+          setUrgentPercent(s.urgentPercent);
+          setUrgentPriorities(s.urgentPriorities);
+          setSameDayOnly(s.sameDayOnly);
+          setEveningPercent(s.eveningPercent);
+          setEveningFrom(s.eveningFrom);
+          setEveningTo(s.eveningTo);
+          setFridayPercent(s.fridayPercent);
+          setHolidayPercent(s.holidayPercent);
+          setHolidaysText(s.holidays.join("\n"));
+          setCapPercent(s.capPercent === null || s.capPercent === undefined ? "" : String(s.capPercent));
+        }
+        const q = d.quotations;
+        if (q) {
+          setValidityDays(q.validityDays);
+          setAutoSendMaxAmount(q.autoSendMaxAmount);
+          setSegregationOfDuties(q.segregationOfDuties);
+          setMaxDiscountPercent(q.maxDiscountPercent);
+          setAutoSendDiscountLimit(q.autoSendDiscountLimit);
+          setRounding(q.rounding);
+          setShowTaxOnQuotation(q.showTaxOnQuotation);
+        }
+        const b = d.billing;
+        if (b) {
+          setRequireApprovalBeforeExecution(b.requireApprovalBeforeExecution);
+          setEnforceUrgentSameDay(b.enforceUrgentSameDay);
+          setUnapprovedExecutionWarningDays(b.unapprovedExecutionWarningDays);
+          setBlockCompletionOnAdditionalWork(b.blockCompletionOnAdditionalWork);
+        }
+      })
+      .catch((e) => live && setLoadError((e as Error).message));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (loadError) return <ErrorBanner error={loadError} />;
+  if (!data) return <Spinner label="Loading pricing settings…" />;
+
+  const rowsToMap = (rows: AmountRow[]): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const r of rows) if (r.id && r.amount.trim() !== "") out[r.id] = Number(r.amount);
+    return out;
+  };
+
+  const buildAmountRows = (rows: AmountRow[], setRows: (r: AmountRow[]) => void, options: { id: string; nameEn: string }[], placeholder: string) => (
+    <div className="space-y-2">
+      {rows.map((row) => (
+        <div key={row.key} className="flex items-end gap-2">
+          <div className="flex-1">
+            <label className="label">{placeholder}</label>
+            <select
+              className="input"
+              disabled={!canManage}
+              value={row.id}
+              onChange={(e) => setRows(rows.map((r) => (r.key === row.key ? { ...r, id: e.target.value } : r)))}
+            >
+              <option value="">— select —</option>
+              {options.map((o) => (
+                <option key={o.id} value={o.id}>{o.nameEn}</option>
+              ))}
+            </select>
+          </div>
+          <div className="w-32">
+            <label className="label">Amount (EGP)</label>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              step="0.01"
+              disabled={!canManage}
+              value={row.amount}
+              onChange={(e) => setRows(rows.map((r) => (r.key === row.key ? { ...r, amount: e.target.value } : r)))}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn-danger !px-2 !py-1.5 text-xs"
+            disabled={!canManage}
+            onClick={() => setRows(rows.filter((r) => r.key !== row.key))}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={!canManage}
+        onClick={() => setRows([...rows, { key: pricingRowSeq++, id: "", amount: "" }])}
+      >
+        + Add row
+      </button>
+    </div>
+  );
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSave({
+      inspectionFees: {
+        defaultAmount: defaultAmount.trim() === "" ? null : Number(defaultAmount),
+        byCategory: rowsToMap(byCategoryRows),
+        byService: rowsToMap(byServiceRows),
+        deductible,
+        refundable,
+        currency: feeCurrency.trim().toUpperCase() || "EGP",
+      },
+      surcharges: {
+        urgentPercent,
+        urgentPriorities,
+        sameDayOnly,
+        eveningPercent,
+        eveningFrom,
+        eveningTo,
+        fridayPercent,
+        holidayPercent,
+        holidays: holidaysText
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean),
+        capPercent: capPercent.trim() === "" ? null : Number(capPercent),
+      },
+      quotations: {
+        validityDays,
+        autoSendMaxAmount,
+        segregationOfDuties,
+        maxDiscountPercent,
+        autoSendDiscountLimit,
+        rounding,
+        showTaxOnQuotation,
+      },
+      billing: {
+        requireApprovalBeforeExecution,
+        enforceUrgentSameDay,
+        unapprovedExecutionWarningDays,
+        blockCompletionOnAdditionalWork,
+      },
+    });
+  };
+
+  return (
+    <form className="max-w-4xl space-y-6" onSubmit={submit}>
+      <div className="card p-6">
+        <h2 className="mb-4 text-sm font-semibold text-slate-700">Inspection fees / رسوم المعاينة</h2>
+        <p className="mb-3 text-xs text-slate-400">
+          Resolution order: per-service override → per-category default → global default. Empty global amount means "not configured" - the
+          system never invents an amount.
+        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="label">Default amount (EGP, empty = not configured)</label>
+            <input className="input" type="number" min={0} step="0.01" disabled={!canManage} value={defaultAmount} onChange={(e) => setDefaultAmount(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Currency</label>
+            <input className="input" disabled={!canManage} value={feeCurrency} onChange={(e) => setFeeCurrency(e.target.value.toUpperCase())} />
+          </div>
+          <div>
+            <label className="label">Deductible from the repair value</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={deductible} onChange={(e) => setDeductible(e.target.checked)} />
+              Deduct automatically on quotation approval
+            </label>
+          </div>
+          <div>
+            <label className="label">Refundable</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={refundable} onChange={(e) => setRefundable(e.target.checked)} />
+              Refundable when work is approved
+            </label>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-6 md:grid-cols-2">
+          <div>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Per-category defaults</h3>
+            {buildAmountRows(byCategoryRows, setByCategoryRows, categories, "Category")}
+          </div>
+          <div>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Per-service overrides</h3>
+            {buildAmountRows(byServiceRows, setByServiceRows, services, "Service")}
+          </div>
+        </div>
+      </div>
+
+      <div className="card p-6">
+        <h2 className="mb-4 text-sm font-semibold text-slate-700">Surcharges (Gouna plan defaults)</h2>
+        <p className="mb-3 text-xs text-slate-400">
+          Applied automatically when no explicit pricing rule of the same type matches. All day/time boundaries are evaluated in the company
+          timezone.
+        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="label">Urgent percent</label>
+            <input className="input" type="number" min={0} max={1000} step="0.5" disabled={!canManage} value={urgentPercent} onChange={(e) => setUrgentPercent(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Urgent priorities</label>
+            <div className="flex flex-wrap gap-3 pt-2">
+              {PRIORITIES.map((p) => (
+                <label key={p} className="flex items-center gap-1.5 text-sm">
+                  <input
+                    type="checkbox"
+                    disabled={!canManage}
+                    checked={urgentPriorities.includes(p)}
+                    onChange={() =>
+                      setUrgentPriorities(urgentPriorities.includes(p) ? urgentPriorities.filter((x) => x !== p) : [...urgentPriorities, p])
+                    }
+                  />
+                  {p}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="label">Same-day only</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={sameDayOnly} onChange={(e) => setSameDayOnly(e.target.checked)} />
+              Apply the urgent surcharge only for same-day visits
+            </label>
+          </div>
+          <div>
+            <label className="label">Evening percent</label>
+            <input className="input" type="number" min={0} max={1000} step="0.5" disabled={!canManage} value={eveningPercent} onChange={(e) => setEveningPercent(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Evening from</label>
+            <input className="input" type="time" disabled={!canManage} value={eveningFrom} onChange={(e) => setEveningFrom(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Evening to</label>
+            <input className="input" type="time" disabled={!canManage} value={eveningTo} onChange={(e) => setEveningTo(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Friday percent</label>
+            <input className="input" type="number" min={0} max={1000} step="0.5" disabled={!canManage} value={fridayPercent} onChange={(e) => setFridayPercent(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Holiday percent</label>
+            <input className="input" type="number" min={0} max={1000} step="0.5" disabled={!canManage} value={holidayPercent} onChange={(e) => setHolidayPercent(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Holidays (yyyy-mm-dd, one per line)</label>
+            <textarea className="input" rows={4} disabled={!canManage} value={holidaysText} onChange={(e) => setHolidaysText(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Global cap percent (empty = no cap)</label>
+            <input className="input" type="number" min={0} max={1000} step="0.5" disabled={!canManage} value={capPercent} onChange={(e) => setCapPercent(e.target.value)} />
+          </div>
+        </div>
+      </div>
+
+      <div className="card p-6">
+        <h2 className="mb-4 text-sm font-semibold text-slate-700">Quotations</h2>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="label">Validity days (default valid-until)</label>
+            <input className="input" type="number" min={1} max={365} disabled={!canManage} value={validityDays} onChange={(e) => setValidityDays(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Auto-send max amount (0 = always require approval)</label>
+            <input className="input" type="number" min={0} step="0.01" disabled={!canManage} value={autoSendMaxAmount} onChange={(e) => setAutoSendMaxAmount(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Segregation of duties</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={segregationOfDuties} onChange={(e) => setSegregationOfDuties(e.target.checked)} />
+              The quotation creator may not approve it internally
+            </label>
+          </div>
+          <div>
+            <label className="label">Max discount percent</label>
+            <input className="input" type="number" min={0} max={100} step="0.5" disabled={!canManage} value={maxDiscountPercent} onChange={(e) => setMaxDiscountPercent(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Auto-send discount limit</label>
+            <input className="input" type="number" min={0} step="0.01" disabled={!canManage} value={autoSendDiscountLimit} onChange={(e) => setAutoSendDiscountLimit(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Rounding</label>
+            <select className="input" disabled={!canManage} value={rounding} onChange={(e) => setRounding(e.target.value as "HALF_UP" | "HALF_EVEN" | "DOWN")}>
+              <option value="HALF_UP">HALF_UP</option>
+              <option value="HALF_EVEN">HALF_EVEN</option>
+              <option value="DOWN">DOWN</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Show tax on quotation</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={showTaxOnQuotation} onChange={(e) => setShowTaxOnQuotation(e.target.checked)} />
+              Display tax lines on the printed quotation
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div className="card p-6">
+        <h2 className="mb-4 text-sm font-semibold text-slate-700">Billing gates</h2>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="label">Require approval before execution</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={requireApprovalBeforeExecution} onChange={(e) => setRequireApprovalBeforeExecution(e.target.checked)} />
+              Work may not start before quotation approval
+            </label>
+          </div>
+          <div>
+            <label className="label">Enforce urgent same-day</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={enforceUrgentSameDay} onChange={(e) => setEnforceUrgentSameDay(e.target.checked)} />
+              Urgent jobs must be scheduled same-day
+            </label>
+          </div>
+          <div>
+            <label className="label">Unapproved execution warning (days)</label>
+            <input className="input" type="number" min={1} max={365} disabled={!canManage} value={unapprovedExecutionWarningDays} onChange={(e) => setUnapprovedExecutionWarningDays(Number(e.target.value))} />
+          </div>
+          <div>
+            <label className="label">Block completion on additional work</label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input type="checkbox" disabled={!canManage} checked={blockCompletionOnAdditionalWork} onChange={(e) => setBlockCompletionOnAdditionalWork(e.target.checked)} />
+              Require a supplemental quotation before completion
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <button type="submit" className="btn-primary" disabled={!canManage || busy}>
+          {busy ? "Saving…" : "Save pricing settings / التسعير"}
+        </button>
+      </div>
+    </form>
   );
 }

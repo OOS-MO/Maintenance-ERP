@@ -1,18 +1,18 @@
 # TEST REPORT — OOS Maintenance ERP
 
-_Part 01 (Foundation) + Part 02 (Master Data) + Part 03 (Operations) — final run: 2026-12-17._
+_Part 01 (Foundation) + Part 02 (Master Data) + Part 03 (Operations) + Part 04 (Services Pricing & Quotations) — final run: 2026-12-17._
 
 ## Summary
 
 | Metric | Result |
 |---|---|
-| Test files | **25 / 25 passed** (18 PART 01+02, 7 PART 03) |
-| Tests | **170 / 170 passed** (48 PART 01 + 55 PART 02 + 67 PART 03) |
-| Consecutive full-suite passing runs | 3+ (re-run after every schema/frontend change) |
-| Type checks | `backend` tsc strict: clean · `frontend` tsc strict: clean |
+| Test files | **31 / 31 passed** (18 PART 01+02, 7 PART 03, 6 PART 04) |
+| Tests | **243 / 243 passed** (48 PART 01 + 55 PART 02 + 67 PART 03 + 73 PART 04) |
+| Consecutive full-suite passing runs | 2 (re-run after every schema/frontend change) |
+| Type checks | `backend` tsc strict: clean · `frontend` tsc strict: clean · `vite build`: clean |
 | Test database | Dedicated embedded PostgreSQL on port 54330 (isolated from the dev instance on 54329); migrated + seeded per run, stopped after |
-| Duration | ~31 s per full run |
-| Browser E2E | Real Chromium session against the Vite SPA — PART 03: full lifecycle (request → review → convert → assign → accept → start → complete → verify → close) with zero console errors |
+| Duration | ~41 s per full run |
+| Browser E2E | Real Chromium session against the Vite SPA — PART 03: full operations lifecycle; **PART 04: full commercial chain** (customer → property → service + price → request → quotation with urgent +30 % rule resolved 250→325 EGP → internal approval → sent → customer acceptance → conversion to work order; second pass through PENDING_COMMERCIAL_APPROVAL → APPROVED_FOR_EXECUTION → CONVERTED_TO_WORK_ORDER with a request-linked quotation) — zero console errors
 
 ## Coverage by area
 
@@ -276,3 +276,63 @@ search/filters.
 - KPIs reflect real database data (created requests counted)
 - technician workload from assignment data
 - operations_dashboard.view enforced (403 / 401)
+
+## PART 04 coverage by area (6 new files, 69 tests + 4 added to existing files)
+
+### commercial-rules.test.ts (21 tests) — pure engine, no DB
+- priority surcharge: explicit rule beats the settings default; both never apply together
+- settings default Gouna behavior: urgent percent, `urgentPriorities` list, `sameDayOnly`
+- time-window: evening window, Friday percent, configured holidays — all in the company timezone
+- SUM vs MAX stacking of multiple matched rules; FIXED vs PERCENT adjustments
+- per-rule `capPercent` and the global settings cap (incl. cap = null → uncapped)
+- no rule matches → zero surcharge; inactive rules never evaluate; `appliesTo` respected
+
+### pricing.test.ts (10 tests)
+- FIXED/RANGE price creation with amount-format validation; min > max and missing bounds rejected
+- editing closes the current period and inserts a successor (immutable history)
+- concurrency: two parallel edits of the same service → exactly one cycle survives (advisory lock)
+- explicit close, double close rejected; price resolve returns a snapshot for the quotation form
+- price list marks unpriced services explicitly; rules CRUD; the seed never creates rules
+
+### inspection-fees.test.ts (8 tests)
+- refuses to record a fee when nothing is configured (never invents an amount)
+- per-request double fee blocked (partial unique index + in-request check)
+- collection by company and by technician (clearing payload) with validation
+- waive/cancel with mandatory reason; only INSPECTION-type WO fees accepted
+
+### quotations.test.ts (14 tests)
+- DRAFT creation with eligibility checks (customer/property mismatch rejected)
+- **totals tampering neutralized** — client-supplied totals ignored, server Decimal recompute
+- RANGE final price within bounds; out-of-range rejected, override needs permission + reason + audit
+- four-eyes internal approval (creator blocked, a different approver passes)
+- invalid status-machine transitions rejected (DRAFT→CONVERTED, READY_TO_SEND→SENT etc.)
+- full happy path: send → customer approves (channel + evidence) → request
+  APPROVED_FOR_EXECUTION → convert → WO `approvalReference`
+- concurrent double conversion → exactly one work order (advisory lock)
+- immutability after SENT; revise creates rev n+1 and supersedes
+- customer rejection requires a reason and returns the request to UNDER_REVIEW
+- lazy expiry (EXPIRED on read; no approval/conversion afterwards)
+- discount limits + override permission + audit row
+- deductible inspection fee becomes a fee line + one-time automatic deduction
+- **snapshot isolation**: later price-list changes never alter existing quotations
+- print payload never contains internal costs or internal notes
+
+### part04-integration.test.ts (6 tests)
+- execution gate: WORK_STARTED blocked while the linked quotation is not customer-approved
+- supplemental quotation for ADDITIONAL_WORK_REQUIRED blocks completion until decided
+- urgent same-day scheduling check when `billing.enforceUrgentSameDay` is on
+- commercial handoff: PENDING_COMMERCIAL_APPROVAL → APPROVED_FOR_EXECUTION via waiver
+  (quotations.waive + reason)
+- EMERGENCY exception path with `executedWithoutApproval` stamp and reason
+- commercial dashboard KPIs reflect real data
+
+### part04-security.test.ts (10 tests)
+- every commercial endpoint requires its exact permission (403) and authentication (401)
+- COMMERCIAL_OFFICER role denied `pricing.manage` / `pricing.rules.manage` /
+  `quotations.convert` / `inspection_fees.record_collection` (positive-capability checks)
+- print/export endpoints enforce `quotations.export`; internal fields never leak to
+  unprivileged viewers
+
+### files.test.ts additions (+4 net)
+- authenticated download endpoint; revoked session cannot fetch content;
+  public `/uploads` mount removed; logo endpoint serves only the login-screen logo

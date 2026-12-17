@@ -303,3 +303,62 @@ email exists in several tenants the request must disambiguate
 optional `?category=BEFORE|DURING|AFTER|PHOTO|DOCUMENT|REPORT|GENERAL`.
 Read/write permissions follow the owning module (e.g. EXECUTION write needs
 `execution.update`); entity existence + tenant ownership validated.
+
+## Pricing — `/api/pricing` (PART 04)
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/prices` | `pricing.view` | paged price history; filter `serviceId`, `status` |
+| POST | `/prices` | `pricing.manage` | publish a price cycle (FIXED/RANGE/ON_INSPECTION/NOT_PRICED; closes the current row in the same transaction); overlapping edits 409 |
+| POST | `/prices/:id/close` | `pricing.manage` | retire a cycle without successor; double close 409 |
+| GET | `/prices/resolve` | `pricing.view` | effective price + snapshot for a service (`404 PRICE_NOT_FOUND`) |
+| GET | `/price-list` | `pricing.view` | current effective price per service |
+| GET | `/price-list/print` | `quotations.export` | bilingual printable price list (no internal data) |
+| GET | `/rules` | `pricing.view` | paged pricing rules |
+| POST | `/rules` | `pricing.rules.manage` | create a rule (unique `code`) |
+| PATCH | `/rules/:id` | `pricing.rules.manage` | update a rule |
+| POST | `/rules/:id/status` | `pricing.rules.manage` | activate / deactivate |
+| POST | `/rules/evaluate` | `pricing.view` | stateless rule preview for a context (priority, `at`, timezone, category, customer) |
+| GET | `/surcharges/defaults` | `pricing.view` | effective settings defaults (zeroed when disabled) |
+
+All money values are strings (`Decimal(14,2)`); amount formats are validated.
+
+## Inspection fees — `/api/inspection-fees` (PART 04)
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/` | `inspection_fees.view` | paged; filters `status`, `serviceRequestId`, `customerId` |
+| GET | `/:id` | `inspection_fees.view` | single fee |
+| POST | `/` | `inspection_fees.record_collection` | record a collected fee (`collectedBy` COMPANY or TECHNICIAN, clearing payload for technicians); 409 if an active fee already exists for the request; 409 if nothing configured |
+| POST | `/:id/collect` | `inspection_fees.record_collection` | PENDING → COLLECTED |
+| POST | `/:id/waive` | `inspection_fees.waive` | mandatory `reason`; PENDING/COLLECTED → WAIVED |
+| POST | `/:id/cancel` | `inspection_fees.waive` | mandatory `reason`; → CANCELLED |
+
+Deduction is performed through the quotation API (line `type=INSPECTION_FEE`
+with `inspectionFeeId`); it is transactional, advisory-locked and one-time
+(`409 FEE_ALREADY_DEDUCTED`).
+
+## Quotations — `/api/quotations` (PART 04)
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/` | `quotations.create` | DRAFT from customer/property/category (+ optional request, service, priority, scheduledFor, lines); client totals ignored; RANGE lines need the technician final price in bounds or `quotations.price.override` + reason |
+| GET | `/` | `quotations.view` | paged; filters `status`, `customerId`, `serviceRequestId`, `workOrderId`, month |
+| GET | `/:id` | `quotations.view` | full document: header, lines with snapshots, events; lazy expiry applied on read |
+| PATCH | `/:id` | `quotations.update` | DRAFT / PENDING_INTERNAL_APPROVAL only (immutable after SENT) |
+| POST | `/:id/submit-internal` | `quotations.submit_internal` | DRAFT → PENDING_INTERNAL_APPROVAL (or READY_TO_SEND when under `autoSendMaxAmount`); auto-hands off a linked request on the operational desk |
+| POST | `/:id/approve-internal` | `quotations.approve_internal` | → READY_TO_SEND; 403 SOD_VIOLATION when `segregationOfDuties` and the approver is the creator |
+| POST | `/:id/send` | `quotations.send` | → SENT (requires approved state, not expired) |
+| POST | `/:id/decision` | `quotations.customer_decision.record` | human-recorded APPROVED/REJECTED (channel, contact, reason, evidence file); flips the linked request PENDING_COMMERCIAL_APPROVAL → APPROVED_FOR_EXECUTION / UNDER_REVIEW |
+| POST | `/:id/revise` | `quotations.revise` | revision n+1 as DRAFT, rev n → SUPERSEDED, one transaction, advisory lock |
+| POST | `/:id/cancel` | `quotations.cancel` | mandatory `reason` |
+| POST | `/:id/convert` | `quotations.convert` | CUSTOMER_APPROVED + (linked request APPROVED_FOR_EXECUTION) → creates/links a WO with `approvalReference`, `quotationId`, `approvedBy`; flips the request to CONVERTED_TO_WORK_ORDER; concurrent double conversion leaves exactly one WO |
+| GET | `/:id/print` | `quotations.export` | customer-safe print payload (internal costs/notes stripped) |
+
+## Commercial dashboard — `/api/commercial/dashboard` (PART 04)
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/` | `commercial_dashboard.view` | status counts, monthly quoted vs converted, pending decisions, overdue quotations, executed-without-approval WOs, inspection-fee stats |
+| GET | `/variance/:workOrderId` | `commercial_dashboard.view` | quoted vs realized cost/margin per completed WO |
+| POST | `/unapproved-executed` | `commercial_dashboard.view` | register/list retroactive commercial closure for emergency executions |

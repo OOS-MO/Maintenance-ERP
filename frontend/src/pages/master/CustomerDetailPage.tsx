@@ -7,7 +7,7 @@
 // ============================================================
 import { useCallback, useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { api, uploadTo } from "../../api/client";
+import { api, openStoredFile, uploadTo } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { ConfirmDialog, ErrorBanner, Modal, Pagination, Spinner } from "../../components/ui";
 import { Chip, PageHeader, fmtDateTime, humanize } from "../../components/master";
@@ -186,9 +186,9 @@ export function AttachmentsCard({
               {items.map((a) => (
                 <tr key={a.id} className="hover:bg-slate-50">
                   <td className="table-td">
-                    <a href={a.file.url} target="_blank" rel="noreferrer" className="font-medium text-blue-700 hover:underline">
+                    <button type="button" onClick={() => openStoredFile(a.file.id, a.file.originalName)} className="text-left font-medium text-blue-700 hover:underline">
                       {a.file.originalName}
-                    </a>
+                    </button>
                     {a.notes ? <div className="text-xs text-slate-400">{a.notes}</div> : null}
                   </td>
                   <td className="table-td whitespace-nowrap text-slate-500">{(a.file.sizeBytes / 1024).toFixed(1)} KB</td>

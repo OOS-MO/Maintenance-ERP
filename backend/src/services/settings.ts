@@ -70,6 +70,62 @@ export const localizationSchema = z.object({
     }, "Unknown IANA timezone (e.g. Africa/Cairo)"),
 });
 
+// ---------- PART 04 - pricing settings module (§10) ----------
+// Every commercial policy value is configuration, never code. The
+// seeded defaults come from the Gouna plan (documented); amounts are
+// deliberately un-seeded ("blanks to be filled from the technicians'
+// own words", PART 04 §4).
+
+export const pricingInspectionFeesSchema = z.object({
+  // null = "not configured" (clear empty state, PART 04 §4)
+  defaultAmount: z.number().min(0).nullable(),
+  byCategory: z.record(z.string(), z.number().min(0)),
+  byService: z.record(z.string(), z.number().min(0)),
+  deductible: z.boolean(),
+  refundable: z.boolean(),
+  currency: z.string().length(3),
+});
+
+export const pricingSurchargesSchema = z.object({
+  // Gouna plan: urgent same-day visit +30% (PART 04 §4) - configurable
+  urgentPercent: z.number().min(0).max(1000),
+  urgentPriorities: z.array(z.enum(["LOW", "NORMAL", "HIGH", "URGENT", "EMERGENCY"])),
+  sameDayOnly: z.boolean(),
+  eveningPercent: z.number().min(0).max(1000),
+  eveningFrom: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  eveningTo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  fridayPercent: z.number().min(0).max(1000),
+  holidayPercent: z.number().min(0).max(1000),
+  holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(500),
+  capPercent: z.number().min(0).max(1000).nullable(),
+});
+
+export const pricingQuotationsSchema = z.object({
+  validityDays: z.number().int().min(1).max(365),
+  // 0 = every quotation requires internal approval (strict default)
+  autoSendMaxAmount: z.number().min(0),
+  segregationOfDuties: z.boolean(),
+  // 0 = any discount requires quotations.discount.override + reason
+  maxDiscountPercent: z.number().min(0).max(100),
+  autoSendDiscountLimit: z.number().min(0),
+  rounding: z.enum(["HALF_UP", "HALF_EVEN", "DOWN"]),
+  showTaxOnQuotation: z.boolean(),
+});
+
+export const pricingBillingSchema = z.object({
+  requireApprovalBeforeExecution: z.boolean(),
+  enforceUrgentSameDay: z.boolean(),
+  unapprovedExecutionWarningDays: z.number().int().min(1).max(365),
+  blockCompletionOnAdditionalWork: z.boolean(),
+});
+
+export const pricingModuleSchema = z.object({
+  inspectionFees: pricingInspectionFeesSchema,
+  surcharges: pricingSurchargesSchema,
+  quotations: pricingQuotationsSchema,
+  billing: pricingBillingSchema,
+});
+
 export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   company: companySchema as unknown as z.ZodType<Record<string, unknown>>,
   branding: brandingSchema as unknown as z.ZodType<Record<string, unknown>>,
@@ -78,12 +134,71 @@ export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> =
   payments: paymentsSchema as unknown as z.ZodType<Record<string, unknown>>,
   auth: authSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
   localization: localizationSchema as unknown as z.ZodType<Record<string, unknown>>,
+  // PART 04 - pricing (§10)
+  pricing: pricingModuleSchema as unknown as z.ZodType<Record<string, unknown>>,
 };
 
 export type AuthSettings = z.infer<typeof authSettingsSchema>;
 export type CompanySettings = z.infer<typeof companySchema>;
 export type CurrencySettings = z.infer<typeof currencySchema>;
 export type LocalizationSettings = z.infer<typeof localizationSchema>;
+export type InspectionFeesSettings = z.infer<typeof pricingInspectionFeesSchema>;
+export type SurchargesSettings = z.infer<typeof pricingSurchargesSchema>;
+export type QuotationSettings = z.infer<typeof pricingQuotationsSchema>;
+export type BillingSettings = z.infer<typeof pricingBillingSchema>;
+export type PricingSettings = z.infer<typeof pricingModuleSchema>;
+
+/** PART 04 pricing settings (four validated keys in one module).
+ * Throws SETTINGS_MISCONFIGURED when missing/invalid - the seed always
+ * writes all four keys for the default tenant; isolated test tenants
+ * fall back to the documented defaults below. */
+export async function getPricingSettings(app: FastifyInstance, tenantId: string): Promise<PricingSettings> {
+  const raw = await getModuleSettings(app, tenantId, "pricing");
+  const parsed = pricingModuleSchema.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  // Documented fallback for tenants without pricing settings (e.g. the
+  // isolated test tenant): the seeded Gouna-plan defaults.
+  return {
+    inspectionFees: { defaultAmount: null, byCategory: {}, byService: {}, deductible: true, refundable: false, currency: "EGP" },
+    surcharges: {
+      urgentPercent: 30,
+      urgentPriorities: ["URGENT"],
+      sameDayOnly: true,
+      eveningPercent: 0,
+      eveningFrom: "18:00",
+      eveningTo: "23:59",
+      fridayPercent: 0,
+      holidayPercent: 0,
+      holidays: [],
+      capPercent: null,
+    },
+    quotations: {
+      validityDays: 14,
+      autoSendMaxAmount: 0,
+      segregationOfDuties: true,
+      maxDiscountPercent: 0,
+      autoSendDiscountLimit: 0,
+      rounding: "HALF_UP",
+      showTaxOnQuotation: true,
+    },
+    billing: {
+      requireApprovalBeforeExecution: true,
+      enforceUrgentSameDay: false,
+      unapprovedExecutionWarningDays: 3,
+      blockCompletionOnAdditionalWork: true,
+    },
+  };
+}
+
+/** Inspection-fee amount resolution order (decision D3):
+ * per-service override -> per-category default -> global default.
+ * Returns null when nothing is configured (clear "not configured"
+ * state - the API refuses to invent an amount). */
+export function resolveInspectionFeeAmount(settings: InspectionFeesSettings, serviceId: string | null, categoryId: string): number | null {
+  if (serviceId && serviceId in settings.byService) return settings.byService[serviceId];
+  if (categoryId in settings.byCategory) return settings.byCategory[categoryId];
+  return settings.defaultAmount;
+}
 
 // ---------- Reads ----------
 export async function getModuleSettings(app: FastifyInstance, tenantId: string, module: string): Promise<Record<string, unknown>> {

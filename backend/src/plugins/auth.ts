@@ -71,6 +71,20 @@ export async function authenticate(this: FastifyInstance, req: FastifyRequest, _
   } catch {
     throw new AppError(401, "UNAUTHORIZED", "Invalid or expired access token");
   }
+  // T6 (PART 04 §3): an access token is only valid while its session
+  // is alive. Without this check a logged-out or revoked session keeps
+  // working until the JWT expires (<= 15 minutes). Trade-off: one extra
+  // indexed primary-key lookup per authenticated request. Documented in
+  // SECURITY.md.
+  if (payload.sid) {
+    const session = await this.prisma.session.findUnique({
+      where: { id: payload.sid },
+      select: { revokedAt: true, expiresAt: true },
+    });
+    if (!session || session.revokedAt || session.expiresAt <= new Date()) {
+      throw new AppError(401, "SESSION_REVOKED", "Session expired or revoked - please log in again");
+    }
+  }
   const user = await resolveUser(this, payload.sub);
   user.sessionId = payload.sid;
   req.user = user;
