@@ -1,0 +1,86 @@
+// Detached test-database bootstrap. Started (detached) by the vitest
+// global setup; owns an isolated embedded PostgreSQL for the test run
+// on port 54330 and stops it on SIGTERM.
+// Kept as plain .mjs on purpose: it runs under plain node, detached,
+// with its output going to .pgtest/bootstrap.log (NEVER to the test
+// runner's stdio - see TEST_REPORT.md for the vitest quirk).
+import { rmSync, mkdirSync, appendFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const DATA_DIR = path.join(ROOT, ".pgtest", "pg");
+const LOG = path.join(ROOT, ".pgtest", "bootstrap.log");
+const PORT = 54330;
+const DB = "oos_erp_test";
+
+const log = (msg) => {
+  try {
+    appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`);
+  } catch {}
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function portOpen(port, host = "127.0.0.1") {
+  const net = await import("node:net");
+  return new Promise((resolve) => {
+    const s = net.connect(port, host, () => {
+      s.end();
+      resolve(true);
+    });
+    s.on("error", () => resolve(false));
+    setTimeout(() => {
+      s.destroy();
+      resolve(false);
+    }, 1500);
+  });
+}
+
+let stopping = false;
+async function main() {
+  if (await portOpen(PORT)) {
+    log("port already open - reusing existing instance");
+  } else {
+    rmSync(path.join(ROOT, ".pgtest"), { recursive: true, force: true });
+    mkdirSync(DATA_DIR, { recursive: true });
+
+    const { default: EmbeddedPostgres } = await import("embedded-postgres");
+    const pg = new EmbeddedPostgres({
+      databaseDir: DATA_DIR,
+      user: "postgres",
+      password: "postgres",
+      port: PORT,
+      persistent: false,
+    });
+    await pg.initialise();
+    await pg.start();
+    try {
+      await pg.createDatabase(DB);
+    } catch (e) {
+      if (!String(e).includes("already exists")) throw e;
+    }
+    log("embedded PostgreSQL started");
+
+    const stop = async () => {
+      if (stopping) return;
+      stopping = true;
+      try {
+        await pg.stop();
+      } catch {}
+      log("stopped");
+      process.exit(0);
+    };
+    process.on("SIGTERM", stop);
+    process.on("SIGINT", stop);
+
+    // keep alive
+    log("bootstrap ready");
+    setInterval(() => {}, 1 << 30);
+  }
+}
+
+main().catch((e) => {
+  log(`FATAL: ${e?.stack || e}`);
+  process.exit(1);
+});

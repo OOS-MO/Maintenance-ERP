@@ -1,0 +1,30 @@
+{
+  "name": "oos-maintenance-erp",
+  "version": "0.3.0",
+  "private": true,
+  "description": "OOS Maintenance ERP - Enterprise Maintenance Management & Financial ERP (Gouna Maintenance Project - Egypt)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "db:start": "node scripts/dev-db.mjs start",
+    "db:stop": "node scripts/dev-db.mjs stop",
+    "db:migrate": "npm --prefix backend run migrate",
+    "db:seed": "npm --prefix backend run seed",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "test": "npm --prefix backend run test"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20"
+  },
+  "allowScripts": {
+    "@embedded-postgres/linux-x64@19.0.0-beta.20": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true
+  }
+}

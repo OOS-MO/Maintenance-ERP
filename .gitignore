@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data
+.pgdata/
+.pgtest/
+.logs/
+backend/uploads/*
+!backend/uploads/.gitkeep
+frontend/dist/
+
+# Build artifacts
+*.tsbuildinfo
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

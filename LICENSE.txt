@@ -1,0 +1,14 @@
+OOS MAINTENANCE ERP
+Copyright (c) 2026 OOS. All rights reserved.
+
+This software and its source code are the proprietary property of OOS
+(product owner) and are delivered for the Gouna Maintenance Project.
+No license is granted to copy, modify, merge, publish, distribute,
+sublicense, or sell copies of this software except as expressly agreed
+in writing with OOS.
+
+Third-party components are used under their respective licenses
+(MIT, Apache-2.0, ISC, BSD) as recorded in the package manifests
+(backend/package.json, frontend/package.json).
+
+Contact the product owner for licensing terms.

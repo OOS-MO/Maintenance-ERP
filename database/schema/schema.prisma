@@ -1,0 +1,1422 @@
+// ============================================================
+// OOS MAINTENANCE ERP - Prisma Schema
+// PART 01 - Foundation: tenants, users, RBAC, sessions,
+// settings, audit logs, document numbering, stored files.
+// PART 02 - Master data: customers, properties, technicians
+// (skills/areas/agreements/leave/rewards), suppliers, service
+// catalog, inventory master data, attachments.
+// Multi-tenant-ready: all business tables carry tenantId.
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------- Tenancy -------------------------
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users     User[]
+  roles     Role[]
+  settings  Setting[]
+  sequences DocumentSequence[]
+  files     StoredFile[]
+  auditLogs AuditLog[]
+
+  // PART 02 - Master data
+  customers            Customer[]
+  properties           Property[]
+  technicians          Technician[]
+  skills               Skill[]
+  serviceAreas         ServiceArea[]
+  suppliers            Supplier[]
+  supplierContacts     SupplierContact[]
+  serviceCategories    ServiceCategory[]
+  services             Service[]
+  itemCategories       ItemCategory[]
+  unitOfMeasures       UnitOfMeasure[]
+  warehouses           Warehouse[]
+  inventoryItems       InventoryItem[]
+  attachments          Attachment[]
+  technicianAgreements TechnicianAgreement[]
+  technicianLeaves     TechnicianLeave[]
+  technicianRewards    TechnicianReward[]
+  // PART 03 - Operations
+  serviceRequests       ServiceRequest[]
+  inspections           Inspection[]
+  workOrders            WorkOrder[]
+  workOrderAssignments  WorkOrderAssignment[]
+  workOrderSchedules    WorkOrderSchedule[]
+  executionEvents       ExecutionEvent[]
+  workCompletions       WorkCompletion[]
+  workVerifications     WorkVerification[]
+  workExecutions        WorkExecution[]
+  completionChecklistItems CompletionChecklistItem[]
+}
+
+// ------------------------- Identity & Access -------------------------
+
+model User {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  email              String
+  passwordHash       String
+  fullName           String
+  phone              String?
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  failedLoginCount   Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  createdBy          String?
+  updatedBy          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  roles     UserRole[]
+  sessions  Session[]
+  auditLogs AuditLog[]
+  // PART 03 - operations (named relations keep the audit-free user
+  // side lightweight: only what Prisma requires is added)
+  coordinatedRequests  ServiceRequest[]  @relation("RequestCoordinator")
+  performedInspections Inspection[]      @relation("InspectionInspector")
+  coordinatedWorkOrders WorkOrder[]      @relation("WorkOrderCoordinator")
+  approvedWorkOrders   WorkOrder[]       @relation("WorkOrderApprover")
+  executionEvents      ExecutionEvent[]  @relation("ExecutionEventUser")
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([tenantId, isActive])
+}
+
+model Role {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  name        String
+  description String?
+  isSystem    Boolean   @default(false)
+  createdBy   String?
+  updatedBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id])
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+// Global permission catalog (not tenant-scoped; seeded by the system)
+model Permission {
+  id          String @id @default(cuid())
+  code        String @unique
+  module      String
+  description String
+
+  roles RolePermission[]
+}
+
+model UserRole {
+  userId String
+  roleId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+// Refresh-token sessions (one row per logged-in device; JWT access
+// tokens are stateless, refresh tokens are hashed at rest)
+model Session {
+  id          String    @id @default(cuid())
+  userId      String
+  refreshHash String    @unique
+  ip          String?
+  userAgent   String?
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  lastUsedAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ------------------------- Configuration -------------------------
+
+// Centralized settings store: module + key -> JSON value.
+// Every configurable value is persisted here (Master Instructions §7).
+model Setting {
+  id        String   @id @default(cuid())
+  tenantId  String
+  module    String
+  key       String
+  value     Json
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, module, key])
+  @@index([tenantId, module])
+}
+
+// ------------------------- Audit trail -------------------------
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  tenantId   String
+  userId     String?
+  module     String
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user   User?  @relation(fields: [userId], references: [id])
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, module])
+  @@index([entityType, entityId])
+  @@index([userId])
+}
+
+// ------------------------- Document numbering -------------------------
+
+enum ResetPolicy {
+  NEVER
+  YEARLY
+  MONTHLY
+}
+
+model DocumentSequence {
+  id              String      @id @default(cuid())
+  tenantId        String
+  docType         String
+  prefix          String      @default("")
+  nextNumber      Int         @default(1)
+  padding         Int         @default(5)
+  resetPolicy     ResetPolicy @default(NEVER)
+  lastResetPeriod String?
+  updatedBy       String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, docType])
+}
+
+// ------------------------- File storage -------------------------
+
+// Metadata for securely uploaded files. Local-disk driver in
+// PART 01; the storage interface is S3-compatible by design.
+model StoredFile {
+  id           String   @id @default(cuid())
+  tenantId     String
+  originalName String
+  storageKey   String   @unique
+  url          String
+  mimeType     String
+  sizeBytes    Int
+  uploadedBy   String?
+  createdAt    DateTime @default(now())
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id])
+  attachments Attachment[]
+
+  @@index([tenantId])
+}
+
+// ============================================================
+// PART 02 - MASTER DATA
+// ============================================================
+
+// ------------------------- Customers -------------------------
+
+enum CustomerType {
+  INDIVIDUAL
+  COMPANY
+}
+
+enum CustomerStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+// Phones are NOT globally unique: several customer records may
+// legitimately share a contact number. Normalized columns are used
+// for duplicate *warning* queries only, never for unique constraints.
+// externalWhatsappId / externalFacebookId prepare channel matching
+// (integration PART) - unique per tenant when present.
+model Customer {
+  id                       String         @id @default(cuid())
+  tenantId                 String
+  code                     String
+  customerType             CustomerType
+  firstName                String?
+  lastName                 String?
+  companyName              String?
+  nameAr                   String?
+  nameEn                   String?
+  primaryPhone             String
+  primaryPhoneNormalized   String?
+  secondaryPhone           String?
+  secondaryPhoneNormalized String?
+  whatsapp                 String?
+  whatsappNormalized       String?
+  email                    String?
+  address                  String?
+  source                   String?
+  status                   CustomerStatus @default(ACTIVE)
+  notes                    String?
+  externalWhatsappId       String?
+  externalFacebookId       String?
+  createdBy                String?
+  updatedBy                String?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  properties Property[]
+  // PART 03 - operations
+  serviceRequests ServiceRequest[]
+  workOrders      WorkOrder[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, externalWhatsappId])
+  @@index([tenantId, status])
+  @@index([tenantId, primaryPhoneNormalized])
+  @@index([tenantId, customerType])
+}
+
+// ------------------------- Properties -------------------------
+
+enum PropertyType {
+  VILLA
+  APARTMENT
+  COMMERCIAL_UNIT
+  OFFICE
+  OTHER
+}
+
+enum PropertyStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+// A customer can own or manage multiple properties. Archiving only;
+// properties are never hard-deleted so operational records in later
+// PARTs can never be orphaned.
+model Property {
+  id                 String         @id @default(cuid())
+  tenantId           String
+  code               String
+  name               String
+  customerId         String
+  propertyType       PropertyType
+  compound           String?
+  zone               String?
+  building           String?
+  unitNumber         String?
+  address            String?
+  latitude           Float?
+  longitude          Float?
+  accessInstructions String?
+  notes              String?
+  status             PropertyStatus @default(ACTIVE)
+  createdBy          String?
+  updatedBy          String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  customer Customer @relation(fields: [customerId], references: [id])
+  // PART 03 - operations
+  serviceRequests ServiceRequest[]
+  workOrders      WorkOrder[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([customerId])
+  @@index([tenantId, compound])
+  @@index([tenantId, zone])
+}
+
+// ------------------------- Skills & service areas (shared catalogs) ---------
+
+// Tenant-scoped skill catalog shared by technicians (specialization,
+// secondary skills) and services (required skills).
+model Skill {
+  id          String   @id @default(cuid())
+  tenantId    String
+  code        String
+  nameEn      String
+  nameAr      String?
+  description String?
+  createdBy   String?
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant          Tenant            @relation(fields: [tenantId], references: [id])
+  specializations Technician[]      @relation("TechnicianSpecialization")
+  technicians     TechnicianSkill[]
+  services        ServiceSkill[]
+  // PART 03 - operations
+  inspectionSkills InspectionSkill[]
+  workOrderSkills  WorkOrderSkill[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+// Tenant-scoped catalog of coverage areas.
+model ServiceArea {
+  id          String   @id @default(cuid())
+  tenantId    String
+  code        String
+  nameEn      String
+  nameAr      String?
+  description String?
+  createdBy   String?
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant      Tenant                  @relation(fields: [tenantId], references: [id])
+  technicians TechnicianServiceArea[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+// ------------------------- Technicians -------------------------
+
+enum TechnicianType {
+  EMPLOYEE
+  INDEPENDENT_CONTRACTOR
+}
+
+enum TechnicianStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  ON_LEAVE
+  UNAVAILABLE
+}
+
+// workSchedule: validated JSON, array of 7 ISO-weekday entries:
+//   [{ "day": 1, "active": true, "start": "09:00", "end": "17:30" }, ...]
+// null = no schedule defined (treated as available any day).
+model Technician {
+  id                    String           @id @default(cuid())
+  tenantId              String
+  code                  String
+  fullName              String
+  nameAr                String?
+  nameEn                String?
+  mobile                String
+  mobileNormalized      String?
+  whatsapp              String?
+  whatsappNormalized    String?
+  email                 String?
+  technicianType        TechnicianType
+  specializationId      String?
+  joiningDate           DateTime?
+  status                TechnicianStatus @default(ACTIVE)
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  workSchedule          Json?
+  notes                 String?
+  createdBy             String?
+  updatedBy             String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  tenant          Tenant                  @relation(fields: [tenantId], references: [id])
+  specialization  Skill?                  @relation("TechnicianSpecialization", fields: [specializationId], references: [id])
+  secondarySkills TechnicianSkill[]
+  serviceAreas    TechnicianServiceArea[]
+  agreements      TechnicianAgreement[]
+  leaves          TechnicianLeave[]
+  rewards         TechnicianReward[]
+  // PART 03 - operations
+  primaryWorkOrders    WorkOrder[]          @relation("WorkOrderPrimaryTechnician")
+  assignments          WorkOrderAssignment[]
+  scheduleSlots        WorkOrderSchedule[]
+  executions           WorkExecution[]      @relation("ExecutionTechnician")
+  executionEvents      ExecutionEvent[]     @relation("ExecutionEventTechnician")
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, technicianType])
+  @@index([specializationId])
+}
+
+model TechnicianSkill {
+  technicianId String
+  skillId      String
+
+  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+  skill      Skill      @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([technicianId, skillId])
+}
+
+model TechnicianServiceArea {
+  technicianId  String
+  serviceAreaId String
+
+  technician  Technician  @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+  serviceArea ServiceArea @relation(fields: [serviceAreaId], references: [id], onDelete: Cascade)
+
+  @@id([technicianId, serviceAreaId])
+}
+
+enum AgreementStatus {
+  DRAFT
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+// Agreement information (contractor or employee terms). NOT an HR
+// contract workflow - a record of the working agreement + linked file.
+model TechnicianAgreement {
+  id           String          @id @default(cuid())
+  tenantId     String
+  technicianId String
+  title        String
+  reference    String?
+  startDate    DateTime?
+  endDate      DateTime?
+  status       AgreementStatus @default(DRAFT)
+  fileId       String?
+  terms        String?
+  notes        String?
+  createdBy    String?
+  updatedBy    String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, technicianId])
+  @@index([tenantId, status])
+}
+
+// ------------------------- Technician leave & availability ---------
+
+enum LeaveType {
+  REGULAR_DAY_OFF
+  ANNUAL_LEAVE
+  EMERGENCY_LEAVE
+  SICK_LEAVE
+  UNAVAILABLE
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+// Date-range leave records (inclusive startDate/endDate, day precision).
+// Overlapping PENDING/APPROVED records for the same technician are
+// rejected. This is operational availability, NOT statutory leave.
+model TechnicianLeave {
+  id           String      @id @default(cuid())
+  tenantId     String
+  technicianId String
+  startDate    DateTime
+  endDate      DateTime
+  leaveType    LeaveType
+  reason       String?
+  status       LeaveStatus @default(PENDING)
+  approvedBy   String?
+  approvalDate DateTime?
+  createdBy    String?
+  updatedBy    String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, technicianId, status])
+  @@index([tenantId, startDate, endDate])
+}
+
+// ------------------------- Technician incentives & deductions ---------
+
+enum RewardType {
+  PERFORMANCE_BONUS
+  EMERGENCY_JOB_BONUS
+  CUSTOMER_RATING_BONUS
+  QUALITY_BONUS
+  SPECIAL_INCENTIVE
+  APPROVED_DEDUCTION
+  OTHER_ADJUSTMENT
+}
+
+enum ApprovalStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum AdjustmentDirection {
+  INCREASE
+  DECREASE
+}
+
+// Rewards & adjustments. Record type determines incentive vs deduction:
+// *-BONUS / SPECIAL_INCENTIVE -> increase, APPROVED_DEDUCTION -> decrease,
+// OTHER_ADJUSTMENT -> explicit direction required. No automatic
+// payroll, financial deduction or journal posting in PART 02.
+// relatedWorkOrderRef is a plain reference; the FK arrives with the
+// Operations PART (work orders).
+model TechnicianReward {
+  id                  String               @id @default(cuid())
+  tenantId            String
+  technicianId        String
+  recordType          RewardType
+  amount              Decimal              @db.Decimal(14, 2)
+  currency            String               @default("EGP")
+  direction           AdjustmentDirection?
+  reason              String?
+  relatedWorkOrderRef String?
+  approvalStatus      ApprovalStatus       @default(DRAFT)
+  approvedBy          String?
+  approvalDate        DateTime?
+  notes               String?
+  createdBy           String?
+  updatedBy           String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, technicianId, approvalStatus])
+  @@index([tenantId, recordType])
+}
+
+// ------------------------- Suppliers -------------------------
+
+enum SupplierType {
+  SPARE_PARTS
+  EQUIPMENT
+  SERVICE_PROVIDER
+  OTHER
+}
+
+enum SupplierStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+// Supplier bills/payments are NOT part of PART 02.
+model Supplier {
+  id                    String         @id @default(cuid())
+  tenantId              String
+  code                  String
+  name                  String
+  nameAr                String?
+  nameEn                String?
+  contactPerson         String?
+  phone                 String?
+  phoneNormalized       String?
+  whatsapp              String?
+  whatsappNormalized    String?
+  email                 String?
+  address               String?
+  taxRegistrationNumber String?
+  supplierType          SupplierType
+  paymentTerms          String?
+  status                SupplierStatus @default(ACTIVE)
+  notes                 String?
+  createdBy             String?
+  updatedBy             String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id])
+  contacts SupplierContact[]
+  items    InventoryItem[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierType])
+}
+
+model SupplierContact {
+  id         String   @id @default(cuid())
+  tenantId   String
+  supplierId String
+  name       String
+  position   String?
+  phone      String?
+  email      String?
+  notes      String?
+  createdBy  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, supplierId])
+}
+
+// ------------------------- Service catalog -------------------------
+
+enum ServiceStatus {
+  ACTIVE
+  INACTIVE
+}
+
+// Seeded categories: AC, Plumbing, Electrical, Appliances,
+// General Maintenance - administrators can add more.
+model ServiceCategory {
+  id          String        @id @default(cuid())
+  tenantId    String
+  code        String
+  nameEn      String
+  nameAr      String?
+  description String?
+  status      ServiceStatus @default(ACTIVE)
+  sortOrder   Int           @default(0)
+  createdBy   String?
+  updatedBy   String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  services Service[]
+  // PART 03 - operations
+  serviceRequests          ServiceRequest[]
+  inspections              Inspection[]
+  workOrders               WorkOrder[]
+  completionChecklistItems CompletionChecklistItem[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+}
+
+// Service pricing and quotations are NOT part of PART 02.
+model Service {
+  id                       String        @id @default(cuid())
+  tenantId                 String
+  code                     String
+  categoryId               String
+  nameEn                   String
+  nameAr                   String?
+  description              String?
+  estimatedDurationMinutes Int?
+  status                   ServiceStatus @default(ACTIVE)
+  createdBy                String?
+  updatedBy                String?
+  createdAt                DateTime      @default(now())
+  updatedAt                DateTime      @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  category ServiceCategory @relation(fields: [categoryId], references: [id])
+  skills   ServiceSkill[]
+  // PART 03 - operations
+  serviceRequests ServiceRequest[]
+  workOrders      WorkOrder[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([categoryId])
+}
+
+model ServiceSkill {
+  serviceId String
+  skillId   String
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  skill   Skill   @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, skillId])
+}
+
+// ------------------------- Inventory master data -------------------------
+// MASTER DATA ONLY - no stock quantities, movements or valuation here.
+
+enum ItemType {
+  SPARE_PART
+  CONSUMABLE
+  EQUIPMENT
+  TOOL
+  OTHER
+}
+
+enum ItemStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model ItemCategory {
+  id          String   @id @default(cuid())
+  tenantId    String
+  code        String
+  nameEn      String
+  nameAr      String?
+  description String?
+  createdBy   String?
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id])
+  items  InventoryItem[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+model UnitOfMeasure {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String
+  nameEn    String
+  nameAr    String?
+  createdBy String?
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id])
+  items  InventoryItem[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+// One active MAIN warehouse is seeded; the design supports any
+// number of warehouses (multi-warehouse arrives in the Inventory PART).
+model Warehouse {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String
+  nameEn    String
+  nameAr    String?
+  address   String?
+  isMain    Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  notes     String?
+  createdBy String?
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+model InventoryItem {
+  id                  String     @id @default(cuid())
+  tenantId            String
+  code                String
+  nameEn              String
+  nameAr              String?
+  categoryId          String
+  uomId               String
+  itemType            ItemType
+  description         String?
+  minStockLevel       Decimal    @default(0) @db.Decimal(14, 3)
+  reorderLevel        Decimal    @default(0) @db.Decimal(14, 3)
+  preferredSupplierId String?
+  status              ItemStatus @default(ACTIVE)
+  createdBy           String?
+  updatedBy           String?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  tenant            Tenant        @relation(fields: [tenantId], references: [id])
+  category          ItemCategory  @relation(fields: [categoryId], references: [id])
+  uom               UnitOfMeasure @relation(fields: [uomId], references: [id])
+  preferredSupplier Supplier?     @relation(fields: [preferredSupplierId], references: [id])
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, itemType])
+  @@index([categoryId])
+  @@index([preferredSupplierId])
+}
+
+// ------------------------- Attachments (shared) -------------------------
+
+enum AttachmentEntityType {
+  CUSTOMER
+  PROPERTY
+  TECHNICIAN
+  // PART 03 - operational entities
+  SERVICE_REQUEST
+  INSPECTION
+  WORK_ORDER
+  EXECUTION
+  COMPLETION
+}
+
+// Photo/document classification for operational attachments
+// (before/during/after photos etc.). GENERAL is the PART 02 default.
+enum AttachmentCategory {
+  GENERAL
+  PHOTO
+  DOCUMENT
+  BEFORE
+  DURING
+  AFTER
+  REPORT
+}
+
+// Polymorphic link between a StoredFile and a master-data entity.
+// Entity existence, tenant ownership and module permission are
+// validated in the attachment service (documented trade-off: keeps a
+// single table for customer/property attachments and technician
+// documents instead of three near-identical tables).
+model Attachment {
+  id         String               @id @default(cuid())
+  tenantId   String
+  entityType AttachmentEntityType
+  entityId   String
+  fileId     String
+  category   AttachmentCategory  @default(GENERAL)
+  notes      String?
+  uploadedBy String?
+  createdAt  DateTime             @default(now())
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id])
+  file   StoredFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, entityType, entityId, fileId])
+  @@index([entityType, entityId])
+  @@index([tenantId, fileId])
+}
+
+// ============================================================
+// PART 03 - OPERATIONS MANAGEMENT
+// ============================================================
+
+// ------------------------- Service Requests -------------------------
+
+enum RequestSource {
+  PHONE
+  WHATSAPP
+  FACEBOOK
+  EMAIL
+  WEBSITE
+  WALK_IN
+  OTHER
+}
+
+enum RequestPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+  EMERGENCY
+}
+
+enum ServiceRequestStatus {
+  NEW
+  UNDER_REVIEW
+  AWAITING_CUSTOMER_INFORMATION
+  INSPECTION_REQUIRED
+  READY_FOR_OPERATIONAL_APPROVAL
+  PENDING_COMMERCIAL_APPROVAL
+  APPROVED_FOR_EXECUTION
+  CONVERTED_TO_WORK_ORDER
+  REJECTED
+  CANCELLED
+}
+
+// A maintenance issue or service demand received from a customer.
+// Every incoming request must pass the review workflow before it
+// becomes approved operational work (PART 03 §4).
+model ServiceRequest {
+  id                 String               @id @default(cuid())
+  tenantId           String
+  requestNumber      String
+  customerId          String
+  propertyId         String
+  unit               String?
+  contactPerson      String?
+  contactPhone       String?
+  requestDate        DateTime             @default(now())
+  preferredVisitDate DateTime?
+  source             RequestSource
+  categoryId         String
+  serviceId          String?
+  serviceDescription String?
+  priority           RequestPriority     @default(NORMAL)
+  reportedProblem    String?
+  internalNotes      String?
+  coordinatorId      String?
+  status             ServiceRequestStatus @default(NEW)
+  statusReason      String?
+  rejectionReason    String?
+  cancellationReason String?
+  createdBy          String?
+  updatedBy          String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  deletedAt          DateTime?
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id])
+  customer    Customer      @relation(fields: [customerId], references: [id])
+  property    Property      @relation(fields: [propertyId], references: [id])
+  coordinator User?         @relation("RequestCoordinator", fields: [coordinatorId], references: [id])
+  category    ServiceCategory @relation(fields: [categoryId], references: [id])
+  service     Service?      @relation(fields: [serviceId], references: [id])
+  inspections Inspection[]
+  workOrders  WorkOrder[]
+
+  @@unique([tenantId, requestNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, priority])
+  @@index([customerId])
+  @@index([propertyId])
+  @@index([coordinatorId])
+  @@index([tenantId, requestDate])
+  @@index([tenantId, preferredVisitDate])
+}
+
+// ------------------------- Inspections -------------------------
+
+enum InspectionType {
+  INITIAL
+  FOLLOW_UP
+  VERIFICATION
+  OTHER
+}
+
+enum InspectionResult {
+  NO_INSPECTION_REQUIRED
+  INSPECTION_COMPLETED
+  ADDITIONAL_INSPECTION_REQUIRED
+  CUSTOMER_INFORMATION_REQUIRED
+  REQUIRES_COMMERCIAL_REVIEW
+  NOT_SERVICEABLE
+}
+
+// Assessment of a reported issue before the next operational step is
+// decided. Multiple records per request are allowed and the complete
+// history is preserved (PART 03 §5). No costs or commitments.
+model Inspection {
+  id                   String           @id @default(cuid())
+  tenantId             String
+  inspectionNumber     String
+  serviceRequestId     String
+  inspectorId          String
+  inspectionDate       DateTime         @default(now())
+  inspectionType       InspectionType
+  problemDescription  String?
+  observedConditions   String?
+  suspectedCause      String?
+  recommendedAction    String?
+  requiredCategoryId   String?
+  requiredDurationMinutes Int?
+  requiredMaterials    String?
+  customerRemarks      String?
+  internalRemarks      String?
+  result               InspectionResult?
+  createdBy            String?
+  updatedBy            String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  tenant        Tenant          @relation(fields: [tenantId], references: [id])
+  serviceRequest ServiceRequest  @relation(fields: [serviceRequestId], references: [id])
+  inspector     User            @relation("InspectionInspector", fields: [inspectorId], references: [id])
+  requiredCategory ServiceCategory? @relation(fields: [requiredCategoryId], references: [id])
+  skills        InspectionSkill[]
+
+  @@unique([tenantId, inspectionNumber])
+  @@index([tenantId, serviceRequestId])
+  @@index([tenantId, inspectionDate])
+  @@index([inspectorId])
+}
+
+model InspectionSkill {
+  inspectionId String
+  skillId      String
+
+  inspection Inspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  skill      Skill      @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([inspectionId, skillId])
+}
+
+// ------------------------- Work Orders -------------------------
+
+enum WorkOrderType {
+  INSPECTION
+  CORRECTIVE_MAINTENANCE
+  PREVENTIVE_MAINTENANCE
+  EMERGENCY
+  FOLLOW_UP
+}
+
+enum WorkOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  READY_FOR_ASSIGNMENT
+  ASSIGNED
+  SCHEDULED
+  ACCEPTED_BY_TECHNICIAN
+  IN_PROGRESS
+  ON_HOLD
+  PENDING_CUSTOMER
+  PENDING_PARTS
+  COMPLETED
+  PENDING_VERIFICATION
+  VERIFIED
+  CLOSED
+  CANCELLED
+}
+
+// The official operational instruction for executing an approved
+// maintenance job (PART 03 §6).
+model WorkOrder {
+  id                        String           @id @default(cuid())
+  tenantId                  String
+  workOrderNumber           String
+  serviceRequestId          String?
+  conversionReason          String?
+  customerId                String
+  propertyId                String
+  unit                      String?
+  categoryId                String
+  serviceId                 String?
+  workOrderType             WorkOrderType
+  jobDescription            String
+  jobScope                  String?
+  priority                  RequestPriority  @default(NORMAL)
+  plannedStartDate          DateTime?
+  plannedCompletionDate     DateTime?
+  actualStartDate           DateTime?
+  actualCompletionDate      DateTime?
+  primaryTechnicianId       String?
+  coordinatorId             String?
+  safetyInstructions        String?
+  customerAccessInstructions String?
+  internalNotes             String?
+  status                    WorkOrderStatus  @default(DRAFT)
+  approvalReference         String?
+  approvedBy                String?
+  approvalDate              DateTime?
+  cancellationReason        String?
+  createdBy                 String?
+  updatedBy                 String?
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+  deletedAt                 DateTime?
+
+  tenant           Tenant                @relation(fields: [tenantId], references: [id])
+  serviceRequest   ServiceRequest?       @relation(fields: [serviceRequestId], references: [id])
+  customer         Customer             @relation(fields: [customerId], references: [id])
+  property         Property             @relation(fields: [propertyId], references: [id])
+  category         ServiceCategory      @relation(fields: [categoryId], references: [id])
+  service          Service?             @relation(fields: [serviceId], references: [id])
+  primaryTechnician Technician?          @relation("WorkOrderPrimaryTechnician", fields: [primaryTechnicianId], references: [id])
+  coordinator      User?                @relation("WorkOrderCoordinator", fields: [coordinatorId], references: [id])
+  approver         User?                @relation("WorkOrderApprover", fields: [approvedBy], references: [id])
+  skills           WorkOrderSkill[]
+  assignments     WorkOrderAssignment[]
+  scheduleSlots   WorkOrderSchedule[]
+  execution       WorkExecution?
+  events          ExecutionEvent[]
+  completion      WorkCompletion?
+  verifications   WorkVerification[]
+
+  @@unique([tenantId, workOrderNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, priority])
+  @@index([customerId])
+  @@index([propertyId])
+  @@index([serviceRequestId])
+  @@index([tenantId, plannedStartDate])
+  @@index([tenantId, plannedCompletionDate])
+  @@index([tenantId, actualStartDate])
+  @@index([tenantId, actualCompletionDate])
+  @@index([primaryTechnicianId])
+  @@index([coordinatorId])
+}
+
+model WorkOrderSkill {
+  workOrderId String
+  skillId     String
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  skill     Skill     @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([workOrderId, skillId])
+}
+
+// ------------------------- Technician assignment -------------------------
+
+enum AssignmentStatus {
+  PENDING_ACCEPTANCE
+  ACCEPTED
+  DECLINED
+  REASSIGNED
+  ENDED
+}
+
+// Assignment history as rows: reassignment ends the previous row and
+// creates a new one - rows are never deleted (PART 03 §7).
+model WorkOrderAssignment {
+  id                      String           @id @default(cuid())
+  tenantId                String
+  workOrderId             String
+  technicianId            String
+  isPrimary               Boolean          @default(true)
+  assignedBy              String?
+  assignedAt              DateTime         @default(now())
+  expectedDurationMinutes Int?
+  notes                   String?
+  status                  AssignmentStatus @default(PENDING_ACCEPTANCE)
+  acceptedAt              DateTime?
+  endedAt                 DateTime?
+  // override trail: every bypassed validation must record the reason
+  overrideReason          String?
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  workOrder  WorkOrder  @relation(fields: [workOrderId], references: [id])
+  technician Technician @relation(fields: [technicianId], references: [id])
+
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, technicianId, status])
+  @@index([tenantId, assignedAt])
+}
+
+// ------------------------- Scheduling slots -------------------------
+
+// One row = one appointment slot. Rescheduling supersedes the previous
+// row (supersededAt) and appends a new one with a mandatory reason;
+// overlap detection considers only active slots (PART 03 §8).
+model WorkOrderSchedule {
+  id                String    @id @default(cuid())
+  tenantId          String
+  workOrderId       String
+  technicianId      String
+  scheduledStart    DateTime
+  scheduledEnd      DateTime
+  notes             String?
+  overrideReason    String?
+  rescheduleReason  String?
+  supersededAt      DateTime?
+  createdBy         String?
+  createdAt          DateTime  @default(now())
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  workOrder  WorkOrder  @relation(fields: [workOrderId], references: [id])
+  technician Technician @relation(fields: [technicianId], references: [id])
+
+  @@index([tenantId, technicianId, supersededAt])
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, scheduledStart])
+  @@index([workOrderId, supersededAt])
+}
+
+// ------------------------- Execution tracking -------------------------
+
+// Current execution record for a work order (one row per WO,
+// updatable by the operations coordinator on behalf of the
+// technician - no separate mobile app in this phase, PART 03 §9).
+model WorkExecution {
+  id                          String   @id @default(cuid())
+  tenantId                    String
+  workOrderId                 String   @unique
+  technicianId                String?
+  actualArrivalAt             DateTime?
+  actualStartAt               DateTime?
+  actualEndAt                 DateTime?
+  workPerformed               String?
+  findings                    String?
+  workNotes                   String?
+  additionalRecommendations   String?
+  completionPercentage        Int      @default(0)
+  customerAvailabilityIssues  String?
+  delayReason                 String?
+  onHoldReason                String?
+  updatedBy                   String?
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  workOrder  WorkOrder  @relation(fields: [workOrderId], references: [id])
+  technician Technician? @relation("ExecutionTechnician", fields: [technicianId], references: [id])
+
+  @@index([tenantId, workOrderId])
+  @@index([technicianId])
+}
+
+enum ExecutionEventType {
+  TECHNICIAN_ACCEPTED
+  TECHNICIAN_ARRIVED
+  WORK_STARTED
+  WORK_PAUSED
+  WORK_RESUMED
+  WORK_COMPLETED
+  CUSTOMER_NOT_AVAILABLE
+  ADDITIONAL_WORK_REQUIRED
+  CORRECTION
+}
+
+// Append-only operational history (PART 03 §9). No route ever mutates
+// or deletes an event; corrections are new CORRECTION events that
+// reference the corrected event with a mandatory reason.
+model ExecutionEvent {
+  id             String             @id @default(cuid())
+  tenantId       String
+  workOrderId    String
+  eventType      ExecutionEventType
+  technicianId   String?
+  userId         String?
+  notes          String?
+  occurredAt     DateTime           @default(now())
+  correctsEventId String?
+  correctionReason String?
+  createdAt      DateTime           @default(now())
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  workOrder  WorkOrder  @relation(fields: [workOrderId], references: [id])
+  technician Technician? @relation("ExecutionEventTechnician", fields: [technicianId], references: [id])
+  user       User?      @relation("ExecutionEventUser", fields: [userId], references: [id])
+  correctsEvent ExecutionEvent?   @relation("EventCorrection", fields: [correctsEventId], references: [id])
+  corrections  ExecutionEvent[]  @relation("EventCorrection")
+
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, occurredAt])
+  @@index([technicianId])
+}
+
+// ------------------------- Completion & verification -------------------------
+
+enum CompletionStatus {
+  SUBMITTED
+  REJECTED
+}
+
+// Structured completion report (PART 03 §10). Parts are described in
+// free text only - no stock transactions in this phase.
+model WorkCompletion {
+  id                  String           @id @default(cuid())
+  tenantId            String
+  workOrderId         String           @unique
+  workPerformed       String?
+  partsReplaced       String?
+  outstandingIssues   String?
+  recommendations     String?
+  testResults         String?
+  technicianComments  String?
+  customerComments    String?
+  checklist           Json?
+  completionTimestamp DateTime         @default(now())
+  submittedBy         String?
+  status              CompletionStatus @default(SUBMITTED)
+  rejectionReason     String?
+  createdBy           String?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id])
+
+  @@index([tenantId, workOrderId])
+}
+
+enum VerificationDecision {
+  VERIFIED
+  REJECTED
+}
+
+// An authorized operations supervisor verifies (or rejects) a
+// submitted completion. Rejections require a reason (PART 03 §10).
+model WorkVerification {
+  id               String              @id @default(cuid())
+  tenantId         String
+  workOrderId      String
+  decision         VerificationDecision
+  observations     String?
+  correctiveActions String?
+  reason           String?
+  verifiedBy       String?
+  verifiedAt       DateTime            @default(now())
+  createdAt        DateTime            @default(now())
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id])
+
+  @@index([tenantId, workOrderId])
+}
+
+// Configurable completion checklist items per service category
+// (PART 03 §10). Administrators manage the templates; the completion
+// submission validates every active item is checked.
+model CompletionChecklistItem {
+  id         String           @id @default(cuid())
+  tenantId   String
+  categoryId String
+  label      String
+  sortOrder   Int              @default(0)
+  isActive   Boolean          @default(true)
+  createdBy  String?
+  updatedBy  String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  category ServiceCategory @relation(fields: [categoryId], references: [id])
+
+  @@unique([tenantId, categoryId, label])
+  @@index([tenantId, categoryId, isActive])
+}

@@ -1,0 +1,171 @@
+// Settings service: typed, persistent configuration (Master Instructions §7).
+// Values live in the Setting table (module + key -> JSON). Every module
+// has a strict Zod schema so invalid configuration cannot be persisted.
+import { z } from "zod";
+import type { FastifyInstance } from "fastify";
+import { Prisma } from "@prisma/client";
+import { AppError } from "../plugins/errors.js";
+
+// ---------- Module schemas ----------
+export const companySchema = z.object({
+  companyName: z.string().min(1).max(120),
+  companyNameAr: z.string().max(120).default(""),
+  legalName: z.string().max(200).default(""),
+  legalNameAr: z.string().max(200).default(""),
+  taxNumber: z.string().max(64).default(""),
+  phone: z.string().max(40).default(""),
+  email: z.string().max(160).default(""),
+  address: z.string().max(400).default(""),
+  addressAr: z.string().max(400).default(""),
+  logoUrl: z.string().max(400).default(""),
+});
+
+export const brandingSchema = z.object({
+  primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Must be a hex color like #1d4ed8"),
+});
+
+export const currencySchema = z.object({
+  baseCurrency: z.string().length(3).default("EGP"),
+  enabledCurrencies: z.array(z.string().length(3)).min(1),
+});
+
+export const taxSchema = z.object({
+  defaultVatRate: z.number().min(0).max(100),
+});
+
+export const paymentMethodSchema = z.object({
+  id: z.string().min(1).max(40),
+  name: z.string().min(1).max(80),
+  accountInfo: z.string().max(200).default(""),
+  instructions: z.string().max(400).default(""),
+});
+
+export const paymentsSchema = z.object({
+  methods: z.array(paymentMethodSchema),
+});
+
+export const authSettingsSchema = z.object({
+  accessTokenTtlMinutes: z.number().int().min(5).max(240),
+  refreshTokenTtlDays: z.number().int().min(1).max(90),
+  passwordMinLength: z.number().int().min(6).max(64),
+  passwordRequireUpperLowerDigit: z.boolean(),
+  maxFailedLogins: z.number().int().min(1).max(20),
+  lockoutMinutes: z.number().int().min(1).max(1440),
+});
+
+// PART 03 §8: the company's operational timezone (IANA name). All
+// scheduling day boundaries are computed in this timezone.
+export const localizationSchema = z.object({
+  timezone: z
+    .string()
+    .min(1)
+    .max(64)
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat("en-GB", { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, "Unknown IANA timezone (e.g. Africa/Cairo)"),
+});
+
+export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
+  company: companySchema as unknown as z.ZodType<Record<string, unknown>>,
+  branding: brandingSchema as unknown as z.ZodType<Record<string, unknown>>,
+  currency: currencySchema as unknown as z.ZodType<Record<string, unknown>>,
+  tax: taxSchema as unknown as z.ZodType<Record<string, unknown>>,
+  payments: paymentsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  auth: authSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  localization: localizationSchema as unknown as z.ZodType<Record<string, unknown>>,
+};
+
+export type AuthSettings = z.infer<typeof authSettingsSchema>;
+export type CompanySettings = z.infer<typeof companySchema>;
+export type CurrencySettings = z.infer<typeof currencySchema>;
+export type LocalizationSettings = z.infer<typeof localizationSchema>;
+
+// ---------- Reads ----------
+export async function getModuleSettings(app: FastifyInstance, tenantId: string, module: string): Promise<Record<string, unknown>> {
+  const rows = await app.prisma.setting.findMany({
+    where: { tenantId, module },
+    orderBy: { key: "asc" },
+  });
+  const out: Record<string, unknown> = {};
+  for (const row of rows) out[row.key] = row.value;
+  return out;
+}
+
+export async function getAllSettings(app: FastifyInstance, tenantId: string): Promise<Record<string, Record<string, unknown>>> {
+  const rows = await app.prisma.setting.findMany({
+    where: { tenantId },
+    orderBy: [{ module: "asc" }, { key: "asc" }],
+  });
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const row of rows) {
+    out[row.module] ??= {};
+    out[row.module][row.key] = row.value;
+  }
+  return out;
+}
+
+export async function getAuthSettings(app: FastifyInstance, tenantId: string): Promise<AuthSettings> {
+  const raw = await getModuleSettings(app, tenantId, "auth");
+  const parsed = authSettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Security settings are missing or invalid - re-run the seed");
+  }
+  return parsed.data;
+}
+
+/** Currency configuration (base currency + enabled list), used by the
+ * technician rewards module to validate the record currency. */
+export async function getCurrencySettings(app: FastifyInstance, tenantId: string): Promise<CurrencySettings> {
+  const raw = await getModuleSettings(app, tenantId, "currency");
+  const parsed = currencySchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Currency settings are missing or invalid - re-run the seed");
+  }
+  return parsed.data;
+}
+
+/** Operational timezone (PART 03 §8). Falls back to UTC only when
+ * the setting row is entirely absent AND seeding cannot have run -
+ * in practice the seed always writes Africa/Cairo. */
+export async function getLocalizationSettings(app: FastifyInstance, tenantId: string): Promise<LocalizationSettings> {
+  const raw = await getModuleSettings(app, tenantId, "localization");
+  const parsed = localizationSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Localization settings are missing or invalid - re-run the seed");
+  }
+  return parsed.data;
+}
+
+// ---------- Writes ----------
+export async function setModuleSettings(
+  app: FastifyInstance,
+  tenantId: string,
+  module: string,
+  values: Record<string, unknown>,
+  updatedBy?: string
+): Promise<void> {
+  const schema = moduleSchemas[module];
+  if (!schema) throw new AppError(404, "MODULE_NOT_FOUND", `Unknown settings module: ${module}`);
+  const validated = schema.parse(values) as Record<string, unknown>;
+  const keys = Object.keys(validated);
+  const existing = await app.prisma.setting.findMany({ where: { tenantId, module } });
+  const existingMap = new Map(existing.map((r) => [r.key, r.value]));
+
+  for (const key of keys) {
+    const value = validated[key] as Prisma.InputJsonValue;
+    const before = existingMap.get(key);
+    if (before === undefined) {
+      await app.prisma.setting.create({ data: { tenantId, module, key, value, updatedBy: updatedBy ?? null } });
+    } else {
+      await app.prisma.setting.update({
+        where: { tenantId_module_key: { tenantId, module, key } },
+        data: { value, updatedBy: updatedBy ?? null },
+      });
+    }
+  }
+}
