@@ -1,4 +1,51 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.13.0 - PART 13: Hardening and deployment (2026-12-18)
+### Added
+- **Backup scripts** (PowerShell, PostgreSQL client tools):
+  `scripts/backup.ps1` (pg_dump custom format into `./backups`,
+  non-empty verification, 30-day pruning) and `scripts/restore-test.ps1`
+  — restores the latest (or given) dump into a **scratch database**,
+  runs `prisma migrate deploy` (must be a no-op), runs the **seed** and
+  asserts row counts are **unchanged** (idempotency proof), prints key
+  table counts, then drops the scratch database.
+  `docs/BACKUP_RESTORE.md` covers both, RPO/RTO notes and the uploads
+  caveat.
+- **`docs/SECURITY_REVIEW.md`**: structured review with file
+  references — auth (JWT + rotating refresh cookies, lockout, login
+  rate limit), RBAC (`requirePermission` decorator + cached permission
+  sets + system-role baselines), tenant isolation (convention +
+  cross-tenant tests; RLS noted as defense-in-depth follow-up),
+  validation (zod everywhere, Decimal money, engine-only postings),
+  rate limits/headers, secrets handling, uploads, audit trail — plus
+  the **secret scan results** (working tree + entire git history,
+  patterns: AWS/GitHub/Slack/Stripe/Google keys, PEM blocks,
+  credential URLs): **no real secrets found**; only documented
+  dev/test-sandbox credentials and placeholders.
+- **`docs/USER_GUIDE.md`**: extended with a short per-module reference
+  for every part (master data, operations, pricing/quotations, finance
+  documents, inventory incl. transfers/counts/FIFO, work-order costing,
+  BI dashboards, notifications).
+- **`Dockerfile` + `.dockerignore` + `docker-compose.yml`** (app +
+  postgres 16): multi-stage build (vite -> tsc -> node:20-slim runtime
+  with openssl), migrations + idempotent seed + serve on every start,
+  healthchecks for both services, persistent volumes for db + uploads,
+  no database port published by default.
+- **`docs/DEPLOYMENT.md`**: compose quickstart, the full environment
+  variable table (incl. PART 12 notification gateways), migration/seed
+  behavior, update procedure, backup integration and a production
+  hardening checklist.
+- **Deployment fix discovered while containerizing**: the backend build
+  (tsconfig incl. tests + the seed entry) emitted a nested
+  `dist/backend/src/...` layout, so `npm start` and the static-SPA path
+  were broken. New **`backend/tsconfig.build.json`** (src-only,
+  `rootDir: ./src`) emits a flat `dist/index.js`; `npm run build` uses
+  it, tests no longer ship in the build, and the typecheck command
+  (`tsc -p tsconfig.json --noEmit`) is unchanged. `backend/dist/` is
+  now gitignored.
+- **Final state**: full suite **49 files / 441 tests green**; backend
+  `tsc --noEmit` and production build clean; frontend `tsc --noEmit` +
+  `vite build` clean. No feature changes in this part.
+
 ## 0.12.0 - PART 12: Notifications engine with a fake provider (2026-12-18)
 ### Added
 - **Migration `20261224000000_part12_notifications`** (new tables

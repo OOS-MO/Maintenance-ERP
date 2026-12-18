@@ -1,0 +1,70 @@
+# ============================================================
+# OOS Maintenance ERP - app + postgres (PART 13)
+#
+#   cp .env.example .env        # set POSTGRES_PASSWORD, JWT_ACCESS_SECRET,
+#                               # SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD
+#   docker compose up -d --build
+#
+# The app container applies migrations and runs the idempotent seed on
+# every start, then serves the API + built SPA on http://localhost:8080
+# ============================================================
+name: oos-maintenance-erp
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-erp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-oos_erp}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # ports are NOT published to the host by default - the app talks to
+    # db:5432 inside the compose network; uncomment for psql access:
+    # ports:
+    #   - "5432:5432"
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-erp}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-oos_erp}?schema=public
+      PORT: "4000"
+      HOST: 0.0.0.0
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS:-7}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@oos.local}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2}
+      # notification gateways (optional; absent -> FAKE provider)
+      NOTIFY_EMAIL_API_URL: ${NOTIFY_EMAIL_API_URL:-}
+      NOTIFY_EMAIL_API_KEY: ${NOTIFY_EMAIL_API_KEY:-}
+      NOTIFY_SMS_API_URL: ${NOTIFY_SMS_API_URL:-}
+      NOTIFY_SMS_API_KEY: ${NOTIFY_SMS_API_KEY:-}
+      NOTIFY_WHATSAPP_API_URL: ${NOTIFY_WHATSAPP_API_URL:-}
+      NOTIFY_WHATSAPP_API_KEY: ${NOTIFY_WHATSAPP_API_KEY:-}
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      - "${APP_PORT:-8080}:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  pgdata:
+  uploads:

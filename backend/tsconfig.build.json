@@ -1,0 +1,16 @@
+// PART 13 (Hardening): the PRODUCTION build config. The dev/typecheck
+// config (tsconfig.json) covers src + tests + the seed entry, whose
+// common root nests the emitted output under dist/backend/src/... .
+// This build config compiles ONLY src/ with rootDir ./src so the
+// emitted dist/ is flat (dist/index.js = `npm start` entry) - and
+// tests never ship in the build.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "declaration": false,
+    "sourceMap": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

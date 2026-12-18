@@ -16,7 +16,8 @@ Status legend: ✔ delivered and regression-tested · ▶ next · ○ planned (n
 | PART 10 | FIFO valuation (StockLayer, method setting, method lock) | ✔ v0.10.0 | 47 files / 425 tests; issueCost dispatches WA/FIFO; switch blocked while stock exists |
 | PART 11 | BI dashboards + CSV exports (bi.view / BI_VIEWER) | ✔ v0.11.0 | 48 files / 432 tests; /api/bi operations / finance / inventory / technicians + /bi page |
 | PART 12 | Notifications engine (templates, queue, retry, FAKE provider) | ✔ v0.12.0 | 49 files / 441 tests; email/SMS/WhatsApp via env-configured gateways; invoice/receipt/payment/schedule hooks |
-| PART 12+ | Hardening / deployment | ▶ next | |
+| PART 13 | Hardening: backup/restore-test scripts, security review, user guide, Docker + compose, secret scan | ✔ v0.13.0 | no feature changes; flat production build fixed (tsconfig.build.json); repo + history secret scan clean |
+| PART 13+ | Contracts, warranty, communications integrations, AI Engine & MCP | ○ planned | owned by other engineers |
 
 **Open policy items waiting for the owner:**
 

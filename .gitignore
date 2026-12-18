@@ -16,6 +16,7 @@ frontend/dist/
 
 # Build artifacts
 *.tsbuildinfo
+backend/dist/
 
 # OS / editor
 .DS_Store

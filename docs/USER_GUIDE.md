@@ -1,7 +1,7 @@
 # USER GUIDE — OOS Maintenance ERP
 
-_Part 01 (Foundation) — for system administrators. Accounting (PART 05)
-walkthrough below._
+_Part 01 (Foundation) + a per-module quick reference for every later
+part. Accounting (PART 05) walkthrough below._
 
 ## Signing in
 
@@ -62,6 +62,90 @@ Read-only users (without `settings.manage`) can view every tab but cannot save.
 Immutable history of logins, user/role changes, settings and numbering edits,
 and uploads. Filter by module, action, or date range; "View" opens the exact
 before/after JSON of each change. Entries can never be edited or deleted.
+
+## Per-module quick reference (PARTs 02-12)
+
+### Master Data
+Customers (with properties and units), technicians (with skills, service
+areas and availability windows), suppliers, item categories, units of
+measure, warehouses and inventory items. Codes are unique per company;
+records are deactivated, never deleted, once history references them.
+
+### Service Requests & Operations
+A request moves through review/inspection to a **work order**; the work
+order carries approval, assignment (the assigned technician must accept),
+scheduling (slots per technician, overlap and leave checks), execution
+tracking and a completion checklist; verified jobs become closable.
+The Operations Dashboard shows live pipeline counters.
+
+### Pricing & Quotations
+Per-service and per-category price lists, pricing rules, inspection fees
+(collected by technicians and auto-posted through the clearing account)
+and quotations — draft, send, customer approval, internal approval
+(four-eyes on discounts), emergency execution exceptions and
+supplemental quotations for additional work.
+
+### Finance documents
+- **Invoices**: created from an approved quotation, approved, **issued**
+  (posts Dr AR / Cr Revenue + VAT, opens the customer open item),
+  printed, paid, credited or voided with a reason.
+- **Receipts**: money in — allocate to open invoices (FIFO plan by
+  default) or park the excess as a customer advance; posts Dr Cash/Bank /
+  Cr AR.
+- **Payments**: money out to supplier bills, goods receipts or
+  technician items; posts Dr AP / Cr Cash/Bank.
+- **Supplier bills**: SERVICES / EXPENSE / OTHER lines post to their
+  expense accounts; **PARTS lines carry item + warehouse + quantity and
+  capitalise into stock** (Dr Inventory 1400). Pay them from Payments.
+- **Expenses**, **credit notes** and **refunds** with the same draft ->
+  approve -> post discipline.
+- **Reports** (Finance → Reports): receivables/payables + ageing,
+  revenue, cash flow, CSV exports.
+
+### Inventory
+- **Goods receipts (GRN)**: stock in at line cost (moving weighted
+  average); posts Dr Inventory 1400 + VAT / Cr AP (or a credit account
+  for contributed stock). Supplier payments settle GRNs FIFO.
+- **Stock issues**: parts out to a work order / technician (Dr COGS
+  Parts 5100) or internal use / write-off (Dr operating expense).
+- **Stock transfers** (PART 09): move stock between warehouses at the
+  current average; a different user posts than created it; no journal
+  (the value only changes location); reversible while the destination
+  still holds the quantity.
+- **Stock counts** (PART 09): enter the physical quantity per item.
+  Posting adjusts the stock (surplus in at the average or your entered
+  cost, shortage out at the average) and books the net difference
+  against the stock-adjustment expense account (default 5390).
+- **Stock Levels / Valuation**: on-hand per warehouse with reorder flags;
+  the valuation report always equals the Inventory ledger.
+- **FIFO** (PART 10): Settings → Inventory can switch the costing
+  method to `FIFO` (oldest layers first) — only while no stock is on
+  hand.
+
+### Work-order costing (PART 08)
+Each work order has a **Costing** tab: labour entries (hours x rate,
+default rate from Settings → Labour), parts (posted issues linked to
+the job) and — when an invoice is issued — revenue and margin. The
+Work-order costing report (Reports) totals these per period with a CSV
+export.
+
+### BI dashboards (PART 11)
+**BI Dashboards** in the sidebar (needs the `bi.view` permission,
+granted to the BI Viewer role): Operations (jobs by status/priority,
+completions, SLA-overdue list), Finance (revenue, cash in/out, AR/AP
+ageing), Inventory (stock value by warehouse, low stock, issue volume)
+and Technicians (jobs, hours, labour, parts cost, revenue) — all over
+posted data, with a CSV download per tab.
+
+### Notifications (PART 12)
+Issued invoices, posted receipts and payments and scheduled work-order
+slots queue customer/technician/finance-office messages (templates with
+`{{placeholders}}`, per-channel switches, EMAIL on by default). The
+queue is managed via `POST /api/notifications/process` (retry with
+back-off, max 3 attempts) by a Notification Manager; delivery goes
+through the configured provider — the built-in FAKE provider logs to
+the database, real gateways are configured via environment variables
+only. A first UI page is a known follow-up.
 
 ## Good to know
 

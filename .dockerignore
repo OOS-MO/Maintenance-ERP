@@ -1,0 +1,17 @@
+# files never needed inside the docker build context
+.git
+.pgdata
+.pgtest
+.logs
+_notes
+backups
+uploads
+node_modules
+frontend/node_modules
+frontend/dist
+backend/node_modules
+backend/dist
+backend/uploads
+*.tsbuildinfo
+.env
+.env.*
