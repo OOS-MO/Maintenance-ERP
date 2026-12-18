@@ -14,7 +14,8 @@ Status legend: ✔ delivered and regression-tested · ▶ next · ○ planned (n
 | PART 08 | Supplier-bill parts capitalisation + Work-order costing (labour, parts, margin) | ✔ v0.8.0 | 44 files / 400 tests; PARTS bill lines Dr Inventory 1400; WorkOrderLabour + costing report |
 | PART 09 | Stock transfers, stock counts and adjustments | ✔ v0.9.0 | 46 files / 418 tests; TRF/CNT docs; transfers move stock with no journal; count net diff vs stockAdjust account |
 | PART 10 | FIFO valuation (StockLayer, method setting, method lock) | ✔ v0.10.0 | 47 files / 425 tests; issueCost dispatches WA/FIFO; switch blocked while stock exists |
-| PART 10+ | BI dashboards, notifications, hardening/deployment | ▶ next | |
+| PART 11 | BI dashboards + CSV exports (bi.view / BI_VIEWER) | ✔ v0.11.0 | 48 files / 432 tests; /api/bi operations / finance / inventory / technicians + /bi page |
+| PART 11+ | Notifications, hardening/deployment | ▶ next | |
 
 **Open policy items waiting for the owner:**
 

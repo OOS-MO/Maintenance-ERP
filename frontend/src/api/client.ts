@@ -23,6 +23,11 @@ export function setAccessToken(token: string | null) {
 // 401-retries and the session-restore must share one in-flight refresh.
 let refreshInflight: Promise<boolean> | null = null;
 
+/** Auth headers for raw fetch calls (file downloads) that bypass `api()`. */
+export function authHeaders(): Record<string, string> {
+  return accessToken ? { authorization: `Bearer ${accessToken}` } : {};
+}
+
 export async function tryRefresh(): Promise<boolean> {
   if (refreshInflight) return refreshInflight;
   refreshInflight = (async () => {

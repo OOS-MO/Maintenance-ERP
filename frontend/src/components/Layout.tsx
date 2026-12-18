@@ -24,6 +24,7 @@ const NAV: NavGroup[] = [
     items: [
       { to: "/", label: "Dashboard", permission: "dashboard.view", icon: icon("M3 12l9-9 9 9M5 10v10a1 1 0 001 1h4v-6h4v6h4a1 1 0 001-1V10") },
       { to: "/operations/dashboard", label: "Operations Dashboard", permission: "operations_dashboard.view", icon: icon("M3 3v18h18M7 15l4-4 3 3 5-6") },
+      { to: "/bi", label: "BI Dashboards", permission: "bi.view", icon: icon("M4 20V10M10 20V4M16 20v-6M22 20H2") },
     ],
   },
   {

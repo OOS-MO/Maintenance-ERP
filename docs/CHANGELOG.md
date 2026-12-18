@@ -1,4 +1,42 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.11.0 - PART 11: BI dashboards and CSV exports (2026-12-18)
+### Added
+- **BI endpoints** (`modules/bi/routes.ts`, prefix `/api/bi`, permission
+  **`bi.view`**, new system role **BI_VIEWER**): read-only aggregations
+  over POSTED data, each scoped to a period `from`/`to` (+filters) and
+  to the caller's tenant:
+  - `GET /api/bi/operations` - jobs by status / priority (created in
+    period, priority/status/category filters), completions, and the
+    SLA-overdue list (active work orders whose planned completion has
+    passed, with days overdue);
+  - `GET /api/bi/finance` - revenue (issued-invoice line totals,
+    informational lines excluded), cash in / out (posted receipts /
+    payments), AR and AP ageing buckets from the open items
+    (CURRENT / 1-30 / 31-60 / 61-90 / 90+);
+  - `GET /api/bi/inventory` - current stock value by warehouse, the
+    low-stock list (below reorder / minimum) and issue volume read
+    from the immutable movement ledger (count, value, by warehouse,
+    by document type);
+  - `GET /api/bi/technicians` - per technician: completed jobs (as
+    primary technician), labour hours + cost (PART 08 labour entries),
+    parts cost (direct TECHNICIAN issues + WORK_ORDER issues of their
+    primary jobs, POSTED only) and revenue (issued invoices linked to
+    their jobs), with totals.
+- **CSV exports**: `GET /api/bi/{operations|finance|inventory|
+  technicians}/export` with the same filters, `text/csv` attachments.
+- **Seed** (`src/bi-seed.ts`): `bi.view` permission in the global
+  catalog (granted to SUPER_ADMIN) + idempotent BI_VIEWER system role.
+- **Frontend**: `/bi` page with tabs (Operations / Finance /
+  Inventory / Technicians), period picker, KPI cards, pure-CSS bar
+  charts (no new dependency), low-stock and overdue tables, technician
+  performance table with totals, and a per-tab CSV download button
+  (authenticated fetch -> blob). New `authHeaders()` helper in the API
+  client for raw downloads.
+- **Tests** (`tests/bi.test.ts`, 7 tests): exact numbers against
+  known fixtures across all four sections (draft / informational /
+  out-of-period rows excluded), CSV content, RBAC (403 without
+  `bi.view`, BI-only viewer allowed) and cross-tenant isolation.
+
 ## 0.10.0 - PART 10: FIFO valuation (2026-12-18)
 ### Added
 - **Migration `20261223000000_part10_fifo_valuation`** (new table

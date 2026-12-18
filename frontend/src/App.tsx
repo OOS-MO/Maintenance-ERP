@@ -4,6 +4,7 @@ import { useAuth } from "./auth/AuthContext";
 import LoginPage from "./pages/LoginPage";
 import ChangePasswordPage from "./pages/ChangePasswordPage";
 import DashboardPage from "./pages/DashboardPage";
+import BiPage from "./pages/BiPage";
 import UsersPage from "./pages/UsersPage";
 import RolesPage from "./pages/RolesPage";
 import SettingsPage from "./pages/SettingsPage";
@@ -128,6 +129,7 @@ export default function App() {
       <Route path="/inventory/stock" element={<RequireAuth permission="inventory.transactions.view"><StockBalancesPage /></RequireAuth>} />
       {/* PART 03 - Operations */}
       <Route path="/operations/dashboard" element={<RequireAuth permission="operations_dashboard.view"><OpsDashboardPage /></RequireAuth>} />
+      <Route path="/bi" element={<RequireAuth permission="bi.view"><BiPage /></RequireAuth>} />
       <Route path="/operations/requests" element={<RequireAuth permission="service_requests.view"><RequestsPage /></RequireAuth>} />
       <Route path="/operations/requests/:id" element={<RequireAuth permission="service_requests.view"><RequestDetailPage /></RequireAuth>} />
       <Route path="/operations/inspections" element={<RequireAuth permission="inspections.view"><InspectionsPage /></RequireAuth>} />
