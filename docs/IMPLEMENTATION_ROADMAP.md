@@ -12,7 +12,8 @@ Status legend: ✔ delivered and regression-tested · ▶ next · ○ planned (n
 | PART 06 | Finance Documents (customer invoices, receipts, payments, supplier bills, expenses) | ✔ v0.6.0 | 40 files / 361 tests; posting rules INVOICE ... EXPENSE |
 | PART 07 | Inventory Transactions (receipts, issues, valuation, COGS) | ✔ v0.7.0 | 42 files / 383 tests; moving weighted average; INVENTORY_RECEIPT / COGS / ISSUE ACTIVE |
 | PART 08 | Supplier-bill parts capitalisation + Work-order costing (labour, parts, margin) | ✔ v0.8.0 | 44 files / 400 tests; PARTS bill lines Dr Inventory 1400; WorkOrderLabour + costing report |
-| PART 08+ | Contracts, warranty, communications integrations, AI Engine & MCP, BI | ▶ next | |
+| PART 09 | Stock transfers, stock counts and adjustments | ✔ v0.9.0 | 46 files / 418 tests; TRF/CNT docs; transfers move stock with no journal; count net diff vs stockAdjust account |
+| PART 09+ | FIFO valuation, BI dashboards, notifications, hardening/deployment | ▶ next | |
 
 **Open policy items waiting for the owner:**
 

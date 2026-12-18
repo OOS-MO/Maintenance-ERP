@@ -19,7 +19,9 @@ export interface InventoryWorld extends FinanceWorld {
   invToken2: string; // second full-access user (approver - four eyes)
   invViewer: string; // view-only
   invStore: string; // storekeeper: create/post, no approve/reverse/settings
+  invStore2: string; // PART 09: second storekeeper (four-eyes poster)
   warehouseId: string;
+  warehouse2Id: string; // PART 09: transfer destination warehouse
   itemA: { id: string; code: string };
   itemB: { id: string; code: string };
 }
@@ -53,13 +55,15 @@ export async function createInventoryWorld(app: FastifyInstance): Promise<Invent
   const token = (await login(app, fw.world.email, fw.world.password)).accessToken;
   const token2 = await mkUser("inv-approver", full);
   const viewer = await mkUser("inv-viewer", ["inventory.transactions.view", "inventory.valuation.view"]);
-  const store = await mkUser("inv-store", ["inventory.transactions.view", "inventory.valuation.view", "inventory.receipts.create", "inventory.receipts.post", "inventory.issues.create", "inventory.issues.post"]);
+  const store = await mkUser("inv-store", ["inventory.transactions.view", "inventory.valuation.view", "inventory.receipts.create", "inventory.receipts.post", "inventory.issues.create", "inventory.issues.post", "inventory.transfers.create", "inventory.transfers.post", "inventory.counts.create", "inventory.counts.post"]);
+  const store2 = await mkUser("inv-store2", ["inventory.transactions.view", "inventory.transfers.create", "inventory.transfers.post", "inventory.counts.create", "inventory.counts.post"]);
   invalidatePermissionsFor();
 
   // master data: category, UOM, main warehouse, two items
   const category = await app.prisma.itemCategory.upsert({ where: { tenantId_code: { tenantId, code: "SPARE" } }, update: {}, create: { tenantId, code: "SPARE", nameEn: "Spare parts" } });
   const uom = await app.prisma.unitOfMeasure.upsert({ where: { tenantId_code: { tenantId, code: "PCS" } }, update: {}, create: { tenantId, code: "PCS", nameEn: "Pieces" } });
   const wh = await app.prisma.warehouse.upsert({ where: { tenantId_code: { tenantId, code: "MAIN" } }, update: {}, create: { tenantId, code: "MAIN", nameEn: "Main Warehouse", isMain: true } });
+  const wh2 = await app.prisma.warehouse.upsert({ where: { tenantId_code: { tenantId, code: "SECOND" } }, update: {}, create: { tenantId, code: "SECOND", nameEn: "Second Warehouse" } });
   const mkItem = async (code: string, name: string, reorder = 0) =>
     app.prisma.inventoryItem.upsert({
       where: { tenantId_code: { tenantId, code } },
@@ -75,7 +79,9 @@ export async function createInventoryWorld(app: FastifyInstance): Promise<Invent
     invToken2: token2,
     invViewer: viewer,
     invStore: store,
+    invStore2: store2,
     warehouseId: wh.id,
+    warehouse2Id: wh2.id,
     itemA: { id: a.id, code: a.code },
     itemB: { id: b.id, code: b.code },
   };

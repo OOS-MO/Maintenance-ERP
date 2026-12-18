@@ -214,6 +214,10 @@ export const inventorySettingsSchema = z.object({
   valuation: z.object({ method: z.enum(["WEIGHTED_AVERAGE"]) }),
   // GL account credited when a receipt has no supplier (contributed stock)
   openingCreditAccount: z.string().trim().min(1).max(20),
+  // PART 09 - stock counts: expense account the net count difference
+  // posts against (surplus Cr / shortage Dr). Default with .default() so
+  // tenants seeded before PART 09 still parse.
+  stockAdjust: z.object({ defaultAccountCode: z.string().trim().min(1).max(20) }).default({ defaultAccountCode: "5390" }),
 });
 export type InventorySettings = z.infer<typeof inventorySettingsSchema>;
 export const DEFAULT_INVENTORY_SETTINGS: InventorySettings = {
@@ -221,6 +225,7 @@ export const DEFAULT_INVENTORY_SETTINGS: InventorySettings = {
   issues: { requireApproval: false, approvalThreshold: "0" },
   valuation: { method: "WEIGHTED_AVERAGE" },
   openingCreditAccount: "3100",
+  stockAdjust: { defaultAccountCode: "5390" },
 };
 export async function getInventorySettings(app: FastifyInstance, tenantId: string): Promise<InventorySettings> {
   const raw = await getModuleSettings(app, tenantId, "inventory");

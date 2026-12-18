@@ -79,6 +79,8 @@ const NAV: NavGroup[] = [
     items: [
       { to: "/inventory/receipts", label: "Goods Receipts", permission: "inventory.transactions.view", icon: icon("M12 3v12M7 10l5 5 5-5M4 21h16") },
       { to: "/inventory/issues", label: "Stock Issues", permission: "inventory.transactions.view", icon: icon("M12 15V3M7 8l5-5 5 5M4 21h16") },
+      { to: "/inventory/transfers", label: "Stock Transfers", permission: "inventory.transactions.view", icon: icon("M4 7h13l-3-3M20 17H7l3 3") },
+      { to: "/inventory/counts", label: "Stock Counts", permission: "inventory.transactions.view", icon: icon("M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 104 0M9 5a2 2 0 014 0M9 12l2 2 4-4") },
       { to: "/inventory/stock", label: "Stock Levels", permission: "inventory.transactions.view", icon: icon("M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10") },
     ],
   },

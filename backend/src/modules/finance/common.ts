@@ -175,7 +175,7 @@ export interface FinLineDims {
 export interface PostFinInput {
   tenantId: string;
   userId: string;
-  sourceType: "INVOICE" | "RECEIPT" | "PAYMENT" | "SUPPLIER_BILL" | "EXPENSE" | "CREDIT_NOTE" | "REFUND" | "STOCK_RECEIPT" | "STOCK_ISSUE";
+  sourceType: "INVOICE" | "RECEIPT" | "PAYMENT" | "SUPPLIER_BILL" | "EXPENSE" | "CREDIT_NOTE" | "REFUND" | "STOCK_RECEIPT" | "STOCK_ISSUE" | "STOCK_COUNT";
   sourceId: string;
   sourceNumber: string;
   description: string;

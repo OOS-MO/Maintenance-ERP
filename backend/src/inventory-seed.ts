@@ -1,15 +1,16 @@
 // ============================================================
-// OOS MAINTENANCE ERP - Inventory transactions seed (PART 07)
+// OOS MAINTENANCE ERP - Inventory transactions seed (PART 07 + 09)
 //
 // Idempotent upserts ONLY (safe to re-run). Creates:
 //   * inventory transaction permission catalog (module.action)
 //   * system roles INVENTORY_MANAGER and STOREKEEPER (upsert-only
 //     baseline grants - same policy as PART 04/05/06)
 //   * document sequences GRN (goods receipt) and ISS (stock issue)
+//     + PART 09: TRF (stock transfer) and CNT (stock count)
 //   * inventory settings module defaults (docs/INVENTORY_RULES.md)
 //   * PART 07 posting-rule templates: only the PART 05 PENDING_POLICY
 //     placeholders are upgraded to ACTIVE; owner edits are never
-//     overwritten
+//     overwritten (PART 09 adds INVENTORY_ADJUST the same way)
 // ============================================================
 import type { PrismaClient } from "@prisma/client";
 import { DEFAULT_INVENTORY_SETTINGS } from "./services/settings.js";
@@ -28,6 +29,13 @@ export const INVENTORY_PERMISSIONS: { code: string; module: string; description:
   { code: "inventory.issues.reverse", module: "inventory", description: "Reverse posted stock issues (goods return, reason required)" },
   { code: "inventory.valuation.view", module: "inventory", description: "View inventory valuation report (by warehouse and category)" },
   { code: "inventory.settings.manage", module: "inventory", description: "Manage inventory transaction settings (approval thresholds)" },
+  // PART 09 - transfers and counts
+  { code: "inventory.transfers.create", module: "inventory", description: "Create draft stock transfers between warehouses" },
+  { code: "inventory.transfers.post", module: "inventory", description: "Post stock transfers (poster must differ from the creator - four eyes)" },
+  { code: "inventory.transfers.reverse", module: "inventory", description: "Reverse posted stock transfers while the transferred stock is still on hand (reason required)" },
+  { code: "inventory.counts.create", module: "inventory", description: "Create draft stock counts (physical inventory)" },
+  { code: "inventory.counts.post", module: "inventory", description: "Post stock counts - surplus/shortage adjustment (poster must differ from the creator - four eyes)" },
+  { code: "inventory.counts.reverse", module: "inventory", description: "Reverse posted stock counts and their adjustment journal (reason required)" },
 ];
 
 export const INVENTORY_VIEW_CODES = ["inventory.transactions.view", "inventory.valuation.view"];
@@ -35,14 +43,19 @@ export const INVENTORY_VIEW_CODES = ["inventory.transactions.view", "inventory.v
 /** INVENTORY_MANAGER: full inventory transactions authority. */
 export const INVENTORY_MANAGER_CODES = INVENTORY_PERMISSIONS.map((p) => p.code);
 
-/** STOREKEEPER: warehouse desk - record and post receipts/issues, no
- * approvals, no reversals, no settings. */
+/** STOREKEEPER: warehouse desk - record and post receipts/issues and
+ * (PART 09) transfers/counts, no approvals, no reversals, no
+ * settings. Posting still needs a second user (four eyes). */
 export const STOREKEEPER_CODES = [
   ...INVENTORY_VIEW_CODES,
   "inventory.receipts.create",
   "inventory.receipts.post",
   "inventory.issues.create",
   "inventory.issues.post",
+  "inventory.transfers.create",
+  "inventory.transfers.post",
+  "inventory.counts.create",
+  "inventory.counts.post",
 ];
 
 /** ACCOUNTANT (PART 07 extension): read-only view of stock and valuation. */
@@ -53,6 +66,9 @@ export const ACCOUNTANT_INVENTORY_CODES = [...INVENTORY_VIEW_CODES];
 const INVENTORY_SEQUENCES = [
   { docType: "GOODS_RECEIPT", prefix: "GRN", padding: 5, resetPolicy: "YEARLY" as const },
   { docType: "STOCK_ISSUE", prefix: "ISS", padding: 5, resetPolicy: "YEARLY" as const },
+  // PART 09
+  { docType: "STOCK_TRANSFER", prefix: "TRF", padding: 5, resetPolicy: "YEARLY" as const },
+  { docType: "STOCK_COUNT", prefix: "CNT", padding: 5, resetPolicy: "YEARLY" as const },
 ];
 
 // ------------------------- Posting rules -------------------------
@@ -63,6 +79,9 @@ const INVENTORY_SEQUENCES = [
 //     (job consumption: WORK_ORDER / TECHNICIAN issues)
 //   INVENTORY_ISSUE:   Dr operating expense 5390 / Cr Inventory 1400
 //     (INTERNAL_USE / WRITE_OFF issues)
+//   PART 09 INVENTORY_ADJUST: Dr Inventory 1400 / Cr operating expense
+//     5390 (stock-count NET surplus; the account comes from the
+//     stockAdjust.defaultAccountCode setting via the EXPENSE role code)
 
 interface RuleSeed {
   code: string;
@@ -103,6 +122,17 @@ const RULES: RuleSeed[] = [
       lines: [
         { side: "DEBIT", role: "EXPENSE", accountCode: "5390" },
         { side: "CREDIT", role: "INVENTORY", accountCode: "1400" },
+      ],
+    },
+  },
+  {
+    code: "INVENTORY_ADJUST",
+    eventType: "INVENTORY_ADJUST",
+    description: "Stock count with a net surplus: Dr Inventory 1400 / Cr stock-adjustment expense (default 5390, from setting stockAdjust.defaultAccountCode).",
+    template: {
+      lines: [
+        { side: "DEBIT", role: "INVENTORY", accountCode: "1400" },
+        { side: "CREDIT", role: "EXPENSE", accountCode: "5390" },
       ],
     },
   },

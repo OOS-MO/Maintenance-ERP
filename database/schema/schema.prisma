@@ -117,6 +117,11 @@ model Tenant {
   inventoryMovements InventoryMovement[]
   // PART 08 - work-order costing
   workOrderLabour    WorkOrderLabour[]
+  // PART 09 - transfers and counts
+  stockTransfers      StockTransfer[]
+  stockTransferLines  StockTransferLine[]
+  stockCounts         StockCount[]
+  stockCountLines     StockCountLine[]
 
 }
 
@@ -2091,6 +2096,8 @@ enum JournalSourceType {
   // PART 07 - inventory transactions
   STOCK_RECEIPT
   STOCK_ISSUE
+  // PART 09 - stock counts (net surplus / shortage adjustment entry)
+  STOCK_COUNT
 }
 
 model JournalEntry {
@@ -3028,6 +3035,11 @@ enum StockMovementType {
   ISSUE
   RECEIPT_REVERSAL
   ISSUE_REVERSAL
+  // PART 09 - warehouse-to-warehouse transfers (no journal entries)
+  TRANSFER_OUT
+  TRANSFER_IN
+  TRANSFER_OUT_REVERSAL
+  TRANSFER_IN_REVERSAL
 }
 
 // Goods receipt note (supplier purchase or contributed stock).
@@ -3191,4 +3203,107 @@ model InventoryMovement {
   @@index([tenantId, itemId, movementDate])
   @@index([tenantId, warehouseId, movementDate])
   @@index([tenantId, documentType, documentId])
+}
+
+// PART 09 - stock transfer between two warehouses of the same company.
+// DRAFT -> POSTED -> REVERSED. Moves stock at the current weighted
+// average; NO journal entries (the company still owns the stock, only
+// its location changes). Posting requires a different user than the
+// creator (four-eyes, like receipts).
+model StockTransfer {
+  id                String             @id @default(cuid())
+  tenantId          String
+  transferNumber    String
+  status            StockDocStatus    @default(DRAFT)
+  fromWarehouseId   String
+  toWarehouseId     String
+  transferDate      DateTime
+  notes             String?
+  postedBy          String?
+  postedAt          DateTime?
+  reversedBy        String?
+  reversedAt        DateTime?
+  reversalReason    String?
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  lines              StockTransferLine[]
+  tenant             Tenant            @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, transferNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, fromWarehouseId])
+  @@index([tenantId, toWarehouseId])
+}
+
+model StockTransferLine {
+  id          String        @id @default(cuid())
+  tenantId    String
+  transferId  String
+  itemId      String
+  quantity    Decimal       @db.Decimal(14, 3)
+  // weighted-average cost resolved at posting time
+  unitCost    Decimal       @default(0) @db.Decimal(18, 6)
+  costAmount  Decimal       @default(0) @db.Decimal(14, 2)
+  sortOrder   Int           @default(0)
+  transfer    StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  tenant      Tenant        @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, transferId])
+  @@index([tenantId, itemId])
+}
+
+// PART 09 - stock count (physical inventory). DRAFT -> POSTED (-> REVERSED).
+// The posted difference adjusts stock: surplus moves in at the current
+// average (or the entered unit cost), shortage moves out at the current
+// average; the NET value difference posts through the GL against the
+// stock-adjustment expense account (setting stockAdjust.defaultAccountCode).
+model StockCount {
+  id               String          @id @default(cuid())
+  tenantId         String
+  countNumber      String
+  status           StockDocStatus   @default(DRAFT)
+  warehouseId      String
+  countDate        DateTime
+  currency         String          @default("EGP")
+  // net value change posted through the GL (surplus - shortage)
+  adjustmentTotal  Decimal         @default(0) @db.Decimal(14, 2)
+  journalEntryId   String?         @unique
+  postedBy         String?
+  postedAt         DateTime?
+  reversedBy       String?
+  reversedAt       DateTime?
+  reversalReason   String?
+  reversalEntryId  String?
+  notes            String?
+  createdBy        String?
+  updatedBy        String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  lines            StockCountLine[]
+  tenant            Tenant          @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, countNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, warehouseId])
+}
+
+model StockCountLine {
+  id         String     @id @default(cuid())
+  tenantId   String
+  countId    String
+  itemId     String
+  // physical quantity counted (>= 0)
+  countedQty Decimal    @db.Decimal(14, 3)
+  // system quantity on hand, captured at posting time
+  systemQty  Decimal    @default(0) @db.Decimal(14, 3)
+  // counted - system (> 0 surplus, < 0 shortage)
+  diffQty    Decimal    @default(0) @db.Decimal(14, 3)
+  // optional entered unit cost for surplus lines (0 = use the average)
+  unitCost   Decimal    @default(0) @db.Decimal(18, 4)
+  // signed value of the adjustment (surplus +, shortage -)
+  diffValue  Decimal    @default(0) @db.Decimal(14, 2)
+  sortOrder  Int        @default(0)
+  count      StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, countId])
+  @@index([tenantId, itemId])
 }

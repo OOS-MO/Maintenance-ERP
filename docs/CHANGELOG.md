@@ -1,4 +1,48 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.9.0 - PART 09: Stock transfers, stock counts and adjustments (2026-12-18)
+### Added
+- **Migration `20261222000000_part09_stock_transfers_counts`** (additive
+  only): new tables `StockTransfer` (+ `StockTransferLine`) and
+  `StockCount` (+ `StockCountLine`), enum values `TRANSFER_OUT /
+  TRANSFER_IN / TRANSFER_OUT_REVERSAL / TRANSFER_IN_REVERSAL` on
+  `StockMovementType` and `STOCK_COUNT` on `JournalSourceType`.
+- **Stock transfers** (`modules/inventory/transfers.ts`,
+  `/api/inventory/transfers`): DRAFT -> POSTED -> REVERSED between two
+  ACTIVE distinct warehouses. Posting (four-eyes: poster != creator)
+  moves each line out of the source at the current moving weighted
+  average (`lineCost`) and into the destination at the same value
+  (`TRANSFER_OUT` / `TRANSFER_IN` movements through `moveStock`, per
+  item+warehouse locks). **No journal entries** - the company still owns
+  the stock, only its location changes. Reversal (reason required) moves
+  the stock back and is blocked with 409 `INSUFFICIENT_STOCK_TO_REVERSE`
+  while the destination no longer holds the transferred quantity.
+- **Stock counts** (`modules/inventory/counts.ts`, `/api/inventory/counts`):
+  DRAFT -> POSTED (-> REVERSED). The posted difference adjusts stock per
+  line: surplus in at the current average or the entered unit cost
+  (`UNIT_COST_REQUIRED` when there is nothing to average from), shortage
+  out at the current average (full remaining value when the shelf is
+  counted to zero - no residue). The **net** value difference posts
+  through `postFinance` as one journal entry: net surplus via the new
+  `INVENTORY_ADJUST` rule (Dr Inventory 1400 / Cr expense), net shortage
+  via `INVENTORY_ISSUE` (Dr expense / Cr 1400), against the new setting
+  **`stockAdjust.defaultAccountCode`** (default 5390). Zero-difference
+  counts post without a journal. Reversal (reason required) undoes every
+  adjustment and mirrors the journal.
+- **Seed**: permissions `inventory.transfers.create|post|reverse`,
+  `inventory.counts.create|post|reverse` (INVENTORY_MANAGER all,
+  STOREKEEPER create/post), sequences TRF / CNT, the `INVENTORY_ADJUST`
+  posting-rule template (same idempotent placeholder upgrade as PART 07)
+  and the `stockAdjust` inventory settings key.
+- **Frontend**: `/inventory/transfers` and `/inventory/counts` pages
+  (Inventory group) with draft editors, posting / reversal actions and
+  the count diff breakdown (counted / system / diff / unit cost / value).
+- **Tests** (`tests/inventory-transfers.test.ts`,
+  `tests/inventory-counts.test.ts`, 18 tests): full flows, four-eyes,
+  insufficient stock on post and on reverse, entered-cost surplus,
+  counted-to-zero full value, zero-diff count without journal, settings
+  account override, validation, RBAC (storekeeper create/post only),
+  cross-tenant isolation, and 1400 ledger = valuation after every step.
+
 ## 0.8.0 - PART 08: Supplier-bill parts capitalisation + work-order costing (2026-12-18)
 ### Added
 - **Migration `20261221100000_part08_supplier_bill_parts`** (new columns

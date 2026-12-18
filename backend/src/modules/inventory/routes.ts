@@ -17,6 +17,8 @@ import type { Page } from "../../types.js";
 import stockReceiptRoutes from "./receipts.js";
 import stockIssueRoutes from "./issues.js";
 import stockReportRoutes from "./stock-reports.js";
+import stockTransferRoutes from "./transfers.js";
+import stockCountRoutes from "./counts.js";
 
 const codeField = z
   .string()
@@ -95,6 +97,9 @@ export default async function inventoryRoutes(app: FastifyInstance) {
   await app.register(stockReceiptRoutes, { prefix: "" });
   await app.register(stockIssueRoutes, { prefix: "" });
   await app.register(stockReportRoutes, { prefix: "" });
+  // PART 09 - transfers and counts
+  await app.register(stockTransferRoutes, { prefix: "" });
+  await app.register(stockCountRoutes, { prefix: "" });
 
   // ---------------- Item categories ----------------
   app.get("/categories", { preHandler: [app.requireAnyPermission([READ, "inventory.transactions.view"])] }, async (req) => {

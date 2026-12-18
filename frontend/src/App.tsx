@@ -28,6 +28,8 @@ import WarehousesPage from "./pages/master/WarehousesPage";
 import GoodsReceiptsPage from "./pages/inventory/GoodsReceiptsPage";
 import GoodsIssuesPage from "./pages/inventory/GoodsIssuesPage";
 import StockBalancesPage from "./pages/inventory/StockBalancesPage";
+import StockTransfersPage from "./pages/inventory/StockTransfersPage";
+import StockCountsPage from "./pages/inventory/StockCountsPage";
 // PART 03 - Operations
 import RequestsPage from "./pages/ops/RequestsPage";
 import RequestDetailPage from "./pages/ops/RequestDetailPage";
@@ -121,6 +123,8 @@ export default function App() {
       <Route path="/inventory/warehouses" element={<RequireAuth permission="inventory.master.read"><WarehousesPage /></RequireAuth>} />
       <Route path="/inventory/receipts" element={<RequireAuth permission="inventory.transactions.view"><GoodsReceiptsPage /></RequireAuth>} />
       <Route path="/inventory/issues" element={<RequireAuth permission="inventory.transactions.view"><GoodsIssuesPage /></RequireAuth>} />
+      <Route path="/inventory/transfers" element={<RequireAuth permission="inventory.transactions.view"><StockTransfersPage /></RequireAuth>} />
+      <Route path="/inventory/counts" element={<RequireAuth permission="inventory.transactions.view"><StockCountsPage /></RequireAuth>} />
       <Route path="/inventory/stock" element={<RequireAuth permission="inventory.transactions.view"><StockBalancesPage /></RequireAuth>} />
       {/* PART 03 - Operations */}
       <Route path="/operations/dashboard" element={<RequireAuth permission="operations_dashboard.view"><OpsDashboardPage /></RequireAuth>} />

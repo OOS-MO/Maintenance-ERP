@@ -16,7 +16,7 @@ import { listQuerySchema, pageWindow } from "../../services/list-query.js";
 import { D, roundMoney, type Decimal } from "../commercial/money.js";
 import { ZDATE, notFound, toWire } from "../finance/common.js";
 
-const MOVEMENT_TYPES = ["RECEIPT", "ISSUE", "RECEIPT_REVERSAL", "ISSUE_REVERSAL"] as const;
+const MOVEMENT_TYPES = ["RECEIPT", "ISSUE", "RECEIPT_REVERSAL", "ISSUE_REVERSAL", "TRANSFER_OUT", "TRANSFER_IN", "TRANSFER_OUT_REVERSAL", "TRANSFER_IN_REVERSAL"] as const;
 
 export default async function stockReportRoutes(app: FastifyInstance) {
   const view = { preHandler: [app.requirePermission("inventory.transactions.view")] };
@@ -100,7 +100,7 @@ export default async function stockReportRoutes(app: FastifyInstance) {
       warehouseId: z.string().optional(),
       movementType: z.string().optional(),
       documentNumber: z.string().trim().max(60).optional(),
-      documentType: z.enum(["STOCK_RECEIPT", "STOCK_ISSUE"]).optional(),
+      documentType: z.enum(["STOCK_RECEIPT", "STOCK_ISSUE", "SUPPLIER_BILL", "STOCK_TRANSFER", "STOCK_COUNT"]).optional(),
       from: ZDATE.optional(),
       to: ZDATE.optional(),
     }).parse(req.query);
