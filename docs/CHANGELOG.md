@@ -1,4 +1,51 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.12.0 - PART 12: Notifications engine with a fake provider (2026-12-18)
+### Added
+- **Migration `20261224000000_part12_notifications`** (new tables
+  only): `NotificationTemplate` (tenant + code + channel, subject/body
+  with `{{placeholders}}`), `NotificationSetting` (per-channel switch +
+  default recipient), `Notification` (recipient, channel, rendered
+  subject/body, payload, status QUEUED/SENT/FAILED, attempts,
+  lastError, source trace) and `NotificationLog` (the FAKE provider's
+  delivery log) + enums `NotificationChannel` (EMAIL/SMS/WHATSAPP) and
+  `NotificationStatus`.
+- **Provider interface** (`modules/notifications/providers.ts`): the
+  **FAKE** provider is the default for every channel - it "delivers" by
+  writing a `NotificationLog` row and can simulate gateway failures
+  with `NOTIFY_FAKE_FAIL=1` (tests / drills). Real providers are generic
+  HTTP gateways configured **entirely via environment variables**
+  (`NOTIFY_EMAIL_API_URL` + `NOTIFY_EMAIL_API_KEY`, same for
+  `_SMS_` / `_WHATSAPP_`) - no secret is ever stored in the database;
+  when a channel has no URL configured it falls back to the FAKE
+  provider.
+- **Queue** (`modules/notifications/queue.ts`): `notifyEvent`
+  best-effort enqueue after business postings (rendered at enqueue,
+  never throws - a notification problem can never fail the business
+  operation); `processQueue` delivers QUEUED + retryable FAILED rows
+  with **exponential back-off** (1/2/4 minutes, max 3 attempts), and
+  **audits every send** (`NOTIFICATION_SENT` /
+  `NOTIFICATION_DELIVERY_FAILED`).
+- **Endpoints** (`/api/notifications`, reads `notifications.view`,
+  writes `notifications.manage`): queue list + detail with delivery
+  logs, manual enqueue, `/:id/retry`, `POST /process`, template CRUD
+  and per-channel settings (GET/PUT).
+- **Business hooks** (best-effort, after the posting transaction):
+  invoice issued -> customer (INVOICE_ISSUED), customer receipt
+  posted -> customer (RECEIPT_RECORDED), payment posted -> payee
+  (PAYMENT_RECORDED), work-order slot scheduled -> technician
+  (WORK_ORDER_SCHEDULED). Recipients: the record's email / phone, else
+  the channel's `defaultRecipient` setting.
+- **Seed** (`src/notifications-seed.ts`): permissions
+  `notifications.view|manage`, NOTIFICATION_MANAGER system role, four
+  templates (owner edits never overwritten), channel settings
+  (EMAIL on, SMS/WHATSAPP off by default).
+- **Tests** (`tests/notifications.test.ts`, 9 tests): template
+  seeding, `{{placeholder}}` rendering (missing keys -> empty),
+  delivery via the FAKE provider with log + audit rows, failure ->
+  back-off window -> retry -> exhaustion (max 3) -> `RETRIES_EXHAUSTED`,
+  recovery on a later attempt, retry state rules, end-to-end
+  INVOICE_ISSUED hook, RBAC and cross-tenant isolation.
+
 ## 0.11.0 - PART 11: BI dashboards and CSV exports (2026-12-18)
 ### Added
 - **BI endpoints** (`modules/bi/routes.ts`, prefix `/api/bi`, permission

@@ -26,6 +26,7 @@ import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, roundMoney } from "../commercial/money.js";
 import { lockTenantKey } from "../commercial/shared.js";
 import { ZCURRENCY, ZDATE, ZMONEY, addDays, lockTenantKey as lockKey, money, notFound, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire } from "./common.js";
+import { notifyEvent } from "../notifications/queue.js";
 
 const createSchema = z.object({
   quotationId: z.string().min(1),
@@ -301,6 +302,25 @@ export default async function invoiceRoutes(app: FastifyInstance) {
       return { invoice: updated, posted, zeroCharge: false };
     });
     await writeAudit(app, { tenantId, userId: req.user!.id, module: "finance", action: result.zeroCharge ? "INVOICE_ISSUED_ZERO" : "INVOICE_ISSUED", entityType: "CustomerInvoice", entityId: result.invoice.id, after: { invoiceNumber: result.invoice.invoiceNumber, total: result.invoice.grandTotal.toString(), journal: result.posted?.entryNumber ?? null }, ...requestMeta(req) });
+    // PART 12: best-effort customer notification (never blocks the issue)
+    if (!result.zeroCharge) {
+      const customer = await app.prisma.customer.findFirst({ where: { id: result.invoice.customerId, tenantId } });
+      await notifyEvent(app, tenantId, {
+        code: "INVOICE_ISSUED",
+        recipient: { email: customer?.email ?? null },
+        payload: {
+          invoiceNumber: result.invoice.invoiceNumber,
+          customerName: customer?.companyName ?? [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+          total: result.invoice.grandTotal.toString(),
+          currency: result.invoice.currency,
+          issueDate: result.invoice.issueDate?.toISOString().slice(0, 10),
+          dueDate: result.invoice.dueDate?.toISOString().slice(0, 10),
+        },
+        sourceType: "INVOICE",
+        sourceId: result.invoice.id,
+        userId: req.user!.id,
+      });
+    }
     return toWire({ ...result.invoice, zeroCharge: result.zeroCharge, journalEntryNumber: result.posted?.entryNumber ?? null });
   });
 

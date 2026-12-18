@@ -20,6 +20,7 @@ import { assertWorkOrder, localDayRange, getCompanyTimezone, lockTechnician } fr
 import { findBillableQuotation } from "../commercial/shared.js";
 import { computeDayAvailability } from "../technicians/availability.js";
 import { addDays, startOfDay } from "../technicians/shared.js";
+import { notifyEvent } from "../notifications/queue.js";
 
 const slotBase = z.object({
   scheduledStart: z.coerce.date(),
@@ -254,6 +255,31 @@ export default async function schedulingRoutes(app: FastifyInstance) {
       },
       ...requestMeta(req),
     });
+
+    // PART 12: best-effort technician notification
+    {
+      const [technician, customer, property] = await Promise.all([
+        app.prisma.technician.findFirst({ where: { id: result.slot.technicianId, tenantId } }),
+        app.prisma.customer.findFirst({ where: { id: wo.customerId, tenantId } }),
+        app.prisma.property.findFirst({ where: { id: wo.propertyId, tenantId } }),
+      ]);
+      await notifyEvent(app, tenantId, {
+        code: "WORK_ORDER_SCHEDULED",
+        recipient: { email: technician?.email ?? null },
+        payload: {
+          workOrderNumber: wo.workOrderNumber,
+          jobDescription: wo.jobDescription,
+          technicianName: technician?.fullName ?? "",
+          customerName: customer?.companyName ?? [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+          propertyName: property?.name ?? "",
+          scheduledStart: result.slot.scheduledStart.toISOString(),
+          scheduledEnd: result.slot.scheduledEnd.toISOString(),
+        },
+        sourceType: "WORK_ORDER_SCHEDULE",
+        sourceId: result.slot.id,
+        userId: req.user!.id,
+      });
+    }
 
     reply.status(201);
     return { slot: result.slot, workOrder: result.updated, bypassedConflicts: result.conflicts };

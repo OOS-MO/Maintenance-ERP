@@ -25,6 +25,7 @@ import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../serv
 import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, roundMoney, type Decimal } from "../commercial/money.js";
 import { ZCURRENCY, ZDATE, ZMONEY, cashGlCode, defaultCashBankAccountId, loadFinTemplate, lockTenantKey, money, notFound, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire } from "./common.js";
+import { notifyEvent } from "../notifications/queue.js";
 
 const allocSchema = z.object({ invoiceId: z.string().min(1), amount: ZMONEY });
 const createSchema = z.object({
@@ -300,6 +301,24 @@ export default async function receiptRoutes(app: FastifyInstance) {
       return { receipt: updated, posted, applied, advanceId, leftover: leftover.toString(), allocated: allocated.toString() };
     });
     await writeAudit(app, { tenantId, userId: req.user!.id, module: "finance", action: "RECEIPT_POSTED", entityType: "CustomerReceipt", entityId: result.receipt.id, after: { receiptNumber: result.receipt.receiptNumber, amount: result.receipt.amount.toString(), allocated: result.allocated, advance: result.leftover, journal: result.posted.entryNumber, applied: result.applied }, ...requestMeta(req) });
+    // PART 12: best-effort customer notification
+    {
+      const customer = await app.prisma.customer.findFirst({ where: { id: result.receipt.customerId, tenantId } });
+      await notifyEvent(app, tenantId, {
+        code: "RECEIPT_RECORDED",
+        recipient: { email: customer?.email ?? null },
+        payload: {
+          receiptNumber: result.receipt.receiptNumber,
+          customerName: customer?.companyName ?? [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+          amount: result.receipt.amount.toString(),
+          currency: result.receipt.currency,
+          receiptDate: result.receipt.receiptDate?.toISOString().slice(0, 10),
+        },
+        sourceType: "RECEIPT",
+        sourceId: result.receipt.id,
+        userId: req.user!.id,
+      });
+    }
     return toWire({ ...result.receipt, allocations: result.applied, advanceId: result.advanceId, journalEntryNumber: result.posted.entryNumber });
   });
 

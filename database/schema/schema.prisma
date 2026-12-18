@@ -124,6 +124,11 @@ model Tenant {
   stockCountLines     StockCountLine[]
   // PART 10 - FIFO valuation layers
   stockLayers         StockLayer[]
+  // PART 12 - notifications
+  notificationTemplates   NotificationTemplate[]
+  notificationSettings    NotificationSetting[]
+  notifications           Notification[]
+  notificationLogs        NotificationLog[]
 
 }
 
@@ -3333,4 +3338,96 @@ model StockLayer {
   tenant         Tenant   @relation(fields: [tenantId], references: [id])
   @@index([tenantId, itemId, warehouseId, createdAt])
   @@index([tenantId, documentType, documentId, lineId])
+}
+
+// PART 12 - Notifications. Templates are per tenant + code + channel
+// with {{placeholders}} rendered at enqueue time from the event payload.
+// Queued rows are delivered by POST /api/notifications/process through
+// a channel provider (FAKE by default; real providers read their keys
+// from the environment, never from the database).
+enum NotificationChannel {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+model NotificationTemplate {
+  id        String              @id @default(cuid())
+  tenantId  String
+  code      String
+  channel   NotificationChannel
+  subject   String
+  body      String
+  isActive  Boolean             @default(true)
+  createdBy String?
+  updatedBy String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  tenant    Tenant              @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, code, channel])
+  @@index([tenantId, code])
+}
+
+// Per-channel switch + fallback recipient for internal notifications.
+model NotificationSetting {
+  id               String              @id @default(cuid())
+  tenantId         String
+  channel          NotificationChannel
+  enabled          Boolean             @default(true)
+  // used when the event has no natural recipient (e.g. payment recorded
+  // goes to the finance office address configured here)
+  defaultRecipient String?
+  updatedBy        String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  tenant           Tenant              @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, channel])
+}
+
+// One queued / sent / failed message (rendered at enqueue time).
+model Notification {
+  id             String              @id @default(cuid())
+  tenantId       String
+  templateCode   String
+  channel        NotificationChannel
+  recipient      String
+  subject        String
+  body           String
+  payload        Json?
+  status         NotificationStatus  @default(QUEUED)
+  attempts       Int                 @default(0)
+  lastAttemptAt  DateTime?
+  sentAt         DateTime?
+  lastError      String?
+  sourceType     String?
+  sourceId       String?
+  createdBy      String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  tenant         Tenant              @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, status])
+  @@index([tenantId, channel])
+  @@index([tenantId, createdAt])
+}
+
+// Delivery log written by the FAKE provider (the test / development
+// stand-in for a real gateway): one row per successful delivery.
+model NotificationLog {
+  id             String              @id @default(cuid())
+  tenantId       String
+  notificationId String
+  channel        NotificationChannel
+  recipient      String
+  subject        String
+  body           String
+  sentAt         DateTime            @default(now())
+  tenant         Tenant              @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, notificationId])
+  @@index([tenantId, sentAt])
 }

@@ -24,6 +24,7 @@ import { getFinanceSettings } from "../../services/settings.js";
 import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, roundMoney, type Decimal } from "../commercial/money.js";
 import { ZCURRENCY, ZDATE, ZMONEY, cashGlCode, defaultCashBankAccountId, loadFinTemplate, lockTenantKey, money, notFound, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire } from "./common.js";
+import { notifyEvent } from "../notifications/queue.js";
 
 const allocSchema = z.object({ targetType: z.enum(["SUPPLIER_BILL", "STOCK_RECEIPT", "TECHNICIAN_ITEM"]), targetId: z.string().min(1), amount: ZMONEY });
 const createSchema = z.object({
@@ -330,6 +331,27 @@ export default async function paymentRoutes(app: FastifyInstance) {
       return { payment: updated, posted, allocated: allocated.toString(), unallocated: unallocated.toString() };
     });
     await writeAudit(app, { tenantId, userId: req.user!.id, module: "finance", action: "PAYMENT_POSTED", entityType: "Payment", entityId: result.payment.id, after: { paymentNumber: result.payment.paymentNumber, amount: result.payment.amount.toString(), allocated: result.allocated, unallocated: result.unallocated, journal: result.posted.entryNumber }, ...requestMeta(req) });
+    // PART 12: best-effort payee / finance-office notification
+    {
+      const p = result.payment;
+      let email: string | null = null;
+      if (p.supplierId) email = (await app.prisma.supplier.findFirst({ where: { id: p.supplierId, tenantId } }))?.email ?? null;
+      else if (p.technicianId) email = (await app.prisma.technician.findFirst({ where: { id: p.technicianId, tenantId } }))?.email ?? null;
+      await notifyEvent(app, tenantId, {
+        code: "PAYMENT_RECORDED",
+        recipient: { email },
+        payload: {
+          paymentNumber: p.paymentNumber,
+          payeeName: p.payeeName ?? "",
+          amount: p.amount.toString(),
+          currency: p.currency,
+          paymentDate: p.paymentDate?.toISOString().slice(0, 10),
+        },
+        sourceType: "PAYMENT",
+        sourceId: p.id,
+        userId: req.user!.id,
+      });
+    }
     const full = await app.prisma.payment.findFirst({ where: { id: result.payment.id }, include: { allocations: true } });
     return toWire({ ...(full ?? result.payment), journalEntryNumber: result.posted.entryNumber });
   });

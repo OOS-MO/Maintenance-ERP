@@ -23,6 +23,7 @@ import { seedAccounting } from "./accounting-seed.js";
 import { seedFinance, FINANCE_PERMISSIONS, FINANCE_MANAGER_CODES, CASHIER_CODES } from "./finance-seed.js";
 import { seedInventory, INVENTORY_PERMISSIONS, INVENTORY_MANAGER_CODES, STOREKEEPER_CODES, INVENTORY_VIEW_CODES } from "./inventory-seed.js";
 import { seedBi, BI_PERMISSIONS } from "./bi-seed.js";
+import { seedNotifications, NOTIFICATION_PERMISSIONS } from "./notifications-seed.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
@@ -161,7 +162,7 @@ const PERMISSIONS = [
   { code: "accounting.opening_balance.post", module: "accounting", description: "Post the opening-balance journal (locked-period exception)" },
 ];
 
-const ALL_PERMISSIONS = [...PERMISSIONS, ...FINANCE_PERMISSIONS, ...INVENTORY_PERMISSIONS, ...BI_PERMISSIONS];
+const ALL_PERMISSIONS = [...PERMISSIONS, ...FINANCE_PERMISSIONS, ...INVENTORY_PERMISSIONS, ...BI_PERMISSIONS, ...NOTIFICATION_PERMISSIONS];
 const ALL_PERMISSION_CODES = ALL_PERMISSIONS.map((p) => p.code);
 
 // ADMIN baseline (PART 04 §13): the operational commercial set, but
@@ -718,6 +719,11 @@ async function main() {
   // 13. PART 11 - BI seed (bi.view permission catalog row + BI_VIEWER
   // system role). Idempotent - see src/bi-seed.ts.
   await seedBi(prisma, tenant.id);
+
+  // 14. PART 12 - notifications seed (templates, channel settings,
+  // NOTIFICATION_MANAGER system role). Idempotent - see
+  // src/notifications-seed.ts.
+  await seedNotifications(prisma, tenant.id);
 
   console.log(`Seed complete. Tenant: ${tenant.name} (${tenant.slug})`);
 }
