@@ -1,6 +1,6 @@
 # PART 07 - Inventory Rules (Goods Receipts, Stock Issues, Valuation, COGS)
 
-(Extended by PART 09: stock transfers and stock counts - sections 1c / 1d.)
+(Extended by PART 09: stock transfers and stock counts - sections 1c / 1d. Extended by PART 10: FIFO valuation - section 2b.)
 
 All inventory documents post through the PART 05 accounting engine (`postFinance` / `reverseFinance`). No inventory module writes journal lines directly, so the stock balance sheet value always equals the Inventory (1400) ledger balance.
 
@@ -56,15 +56,29 @@ Supplier-bill lines of type `PARTS` capitalise the parts into stock (they no lon
 - **Reversal** (reason required) undoes every line (`RECEIPT_REVERSAL` for surplus lines, `ISSUE_REVERSAL` for shortage lines) and mirrors the journal via `reverseFinance`. Blocked with 409 `INSUFFICIENT_STOCK_TO_REVERSE` when surplus stock is no longer on hand.
 - After every step the invariant holds: stock valuation = Inventory (1400) ledger balance.
 
-## 2. Valuation - moving weighted average
+## 2. Valuation - moving weighted average (default) or FIFO (PART 10)
 
-Valuation is kept per (item, warehouse) in `StockBalance` (`quantity 14,3`, `value 14,2`, `avgCost 18,6`), method setting `valuation.method` = `WEIGHTED_AVERAGE` (the only method implemented in PART 07; FIFO is reserved for a later part).
+Valuation is kept per (item, warehouse) in `StockBalance` (`quantity 14,3`, `value 14,2`, `avgCost 18,6`), method setting `valuation.method` = `WEIGHTED_AVERAGE` (default) or `FIFO`.
+
+**WEIGHTED_AVERAGE** (PART 07):
 
 - **Receipt:** `quantity += qty`, `value += round(qty x unitCost)`, `avgCost = value / quantity` (6 dp).
 - **Issue cost:** `qty == on hand` takes the **full remaining value** (no rounding residue); otherwise `round(qty x avgCost)`.
 - Each stock move writes an immutable `InventoryMovement` row (signed quantity / value, unit cost, balance after, type RECEIPT / ISSUE / RECEIPT_REVERSAL / ISSUE_REVERSAL / TRANSFER_OUT / TRANSFER_IN / TRANSFER_OUT_REVERSAL / TRANSFER_IN_REVERSAL). The balance row is always the sum of its movements.
 
 Example: 10 @ 100 then 10 @ 120 -> on hand 20, value 2200, average 110. Issuing 5 costs 550.
+
+## 2b. FIFO valuation (PART 10)
+
+Setting `valuation.method = FIFO` switches the tenant to first-in-first-out costing. Everything still posts through the same `moveStock` core - only the cost derivation changes:
+
+- **Layers:** every inbound move (receipt, supplier-bill PARTS line, transfer-in, goods return, count surplus) writes a `StockLayer` row (remaining quantity, remaining value, unit cost, source document trace). The balance value always equals the sum of its layer remaining values.
+- **Issue / transfer-out / count-shortage cost** (`issueCost` in `stock.ts`): consume the **oldest layers first**. A fully consumed layer gives up its **exact remaining value**; a partially consumed layer gives `round(take x remainingValue / remainingQty)`. Issuing the entire remaining quantity takes the **full remaining value** (no rounding residue) - identical to the weighted-average rule.
+- **Document-specific reversals** (receipt / bill-PARTS reversal, transfer-in reversal, count surplus reversal) consume **the layer the document created** at its stored value, so the mirrored journal always matches the stock change exactly. When that layer was already (partially) issued, the reversal is blocked with 409 `INSUFFICIENT_STOCK_TO_REVERSE` even though the total quantity is on hand - under FIFO the value would be wrong; reverse the issues first.
+- **Issue reversal** (goods return) creates a **new layer** at the issued cost - returned stock is the newest, not re-inserted at its old position.
+- **Method switch:** changing `valuation.method` is rejected with 409 `VALUATION_METHOD_LOCKED` while any balance has quantity on hand; switch only on an empty warehouse (or a fresh tenant).
+
+All outbound costing goes through the method-aware `issueCost` (stock.ts): issue posting, transfer posting and count shortages produce identical estimates and applied costs under both methods, and the 1400 ledger = stock valuation invariant holds after every step.
 
 ## 3. Concurrency and validation
 
@@ -112,7 +126,8 @@ Sequences `GOODS_RECEIPT` (prefix GRN), `STOCK_ISSUE` (ISS) and PART 09 `STOCK_T
 
 ## 10. Known limitations (PART 07)
 
-- Only moving weighted average; FIFO and specific identification are not implemented.
+- Specific identification is not implemented; costing is either moving weighted average (default) or FIFO (PART 10).
+- The FIFO method switch requires empty stock (409 `VALUATION_METHOD_LOCKED`); there is no re-costing migration between methods.
 - Transfers and counts value adjustments strictly at the current average (or the entered surplus cost); there is no back-dated re-costing. Corrections go through reversal + a new document.
 - Transfers move one direction per document; there is no in-transit warehouse state (the stock is available at the destination immediately).
 - Reversal of a receipt requires the received quantity to still be on hand; a receipt cannot be reversed once any of its stock was issued (reverse the issues first). The same applies to supplier-bill PARTS lines: void the bill only before the parts were consumed.

@@ -205,13 +205,17 @@ export async function getFinanceSettings(app: FastifyInstance, tenantId: string)
 
 // ---------- PART 07 - inventory transactions settings module ----------
 // Threshold "0" = amount-based approval disabled for that document.
-// Valuation method: moving weighted average per item + warehouse
-// (docs/INVENTORY_RULES.md); the enum exists so a future FIFO method can
-// be added without a schema break - only WEIGHTED_AVERAGE is accepted.
+// Valuation method: WEIGHTED_AVERAGE (moving average per item +
+// warehouse, docs/INVENTORY_RULES.md) or FIFO (PART 10 - oldest
+// StockLayer rows consumed first). Switching the method is rejected by
+// the settings route while stock is on hand (409 VALUATION_METHOD_LOCKED).
 export const inventorySettingsSchema = z.object({
   receipts: z.object({ requireApproval: z.boolean(), approvalThreshold: moneyString }),
   issues: z.object({ requireApproval: z.boolean(), approvalThreshold: moneyString }),
-  valuation: z.object({ method: z.enum(["WEIGHTED_AVERAGE"]) }),
+  // PART 10: FIFO is a full alternative costing method. Switching while
+  // stock exists is rejected by the settings route (409
+  // VALUATION_METHOD_LOCKED) - all posted documents would need re-costing.
+  valuation: z.object({ method: z.enum(["WEIGHTED_AVERAGE", "FIFO"]) }),
   // GL account credited when a receipt has no supplier (contributed stock)
   openingCreditAccount: z.string().trim().min(1).max(20),
   // PART 09 - stock counts: expense account the net count difference

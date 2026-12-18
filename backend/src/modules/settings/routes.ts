@@ -30,6 +30,22 @@ export default async function settingsRoutes(app: FastifyInstance) {
 
     const body = z.record(z.string(), z.unknown()).parse(req.body);
     const before = await getModuleSettings(app, req.user!.tenantId, module);
+
+    // PART 10: the inventory valuation method (WEIGHTED_AVERAGE | FIFO)
+    // can only be switched while NO stock is on hand - existing balances
+    // and layers are costed under the current method and would be wrong
+    // (and the 1400 ledger would drift from the stock valuation).
+    if (module === "inventory") {
+      const currentMethod = ((before.valuation as { method?: unknown } | undefined)?.method) ?? "WEIGHTED_AVERAGE";
+      const nextMethod = (body.valuation as { method?: unknown } | undefined)?.method;
+      if (typeof nextMethod === "string" && nextMethod !== currentMethod) {
+        const onHand = await app.prisma.stockBalance.count({ where: { tenantId: req.user!.tenantId, quantity: { gt: 0 } } });
+        if (onHand > 0) {
+          throw new AppError(409, "VALUATION_METHOD_LOCKED", `The valuation method cannot be changed from ${currentMethod} while ${onHand} stock balance(s) still have quantity on hand - reverse the outstanding stock documents first`);
+        }
+      }
+    }
+
     await setModuleSettings(app, req.user!.tenantId, module, body, req.user!.id);
     const after = await getModuleSettings(app, req.user!.tenantId, module);
 

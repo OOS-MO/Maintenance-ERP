@@ -1,4 +1,41 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.10.0 - PART 10: FIFO valuation (2026-12-18)
+### Added
+- **Migration `20261223000000_part10_fifo_valuation`** (new table
+  only): `StockLayer` (tenant, item, warehouse, remainingQty,
+  remainingValue, unitCost, layerDate, source document trace) with
+  layer-lookup and consumption-order indexes.
+- **FIFO as a full alternative costing method**: the inventory setting
+  `valuation.method` now accepts `WEIGHTED_AVERAGE` (default, unchanged
+  behavior) or `FIFO`. Everything still posts through `moveStock` /
+  `postFinance`; only the cost derivation changes:
+  - every inbound move (receipt, supplier-bill PARTS line, transfer-in,
+    goods return, count surplus) writes a `StockLayer` carrying the
+    move's value - the balance value always equals the sum of its
+    layers;
+  - issue / transfer-out / count-shortage costs come from the new
+    method-aware `issueCost` (stock.ts): consume the **oldest layers
+    first**, whole layers give up their exact remaining value, and a
+    full-quantity issue takes the full remaining value (no residue);
+  - document-specific reversals (receipt / bill-PARTS, transfer-in,
+    count surplus) consume **the layer the document created**, so the
+    mirrored journal always matches the stock change; blocked with 409
+    `INSUFFICIENT_STOCK_TO_REVERSE` when that layer was already issued;
+  - an issue reversal (goods return) creates a NEW layer at the issued
+    cost (returned stock is the newest).
+- **Method-switch guard**: changing `valuation.method` via
+  `PUT /api/settings/inventory` is rejected with 409
+  `VALUATION_METHOD_LOCKED` while any stock balance has quantity on
+  hand - existing balances and layers are costed under the current
+  method and would drift from the 1400 ledger.
+- **Tests** (`tests/inventory-fifo.test.ts`, 7 tests): the classic FIFO
+  example (10 @ 100 + 10 @ 120 -> issues 500.00 / 1100.00), the
+  no-residue full-quantity rule, goods return as a new layer, the
+  strict own-layer reversal rule, transfer + count costing under FIFO,
+  the method lock, and - after every step - 1400 ledger = stock
+  valuation = sum of layers. All existing weighted-average tests are
+  untouched and still green (47 files / 425 tests).
+
 ## 0.9.0 - PART 09: Stock transfers, stock counts and adjustments (2026-12-18)
 ### Added
 - **Migration `20261222000000_part09_stock_transfers_counts`** (additive

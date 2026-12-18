@@ -122,6 +122,8 @@ model Tenant {
   stockTransferLines  StockTransferLine[]
   stockCounts         StockCount[]
   stockCountLines     StockCountLine[]
+  // PART 10 - FIFO valuation layers
+  stockLayers         StockLayer[]
 
 }
 
@@ -3306,4 +3308,29 @@ model StockCountLine {
   tenant     Tenant     @relation(fields: [tenantId], references: [id])
   @@index([tenantId, countId])
   @@index([tenantId, itemId])
+}
+
+// PART 10 - FIFO valuation layers. One row per inbound cost batch;
+// outbound movements consume the oldest layers first (full layers take
+// their exact remaining value - no rounding residue). Only written while
+// the inventory setting valuation.method = FIFO. The stock balance value
+// always equals the sum of the layer remaining values.
+model StockLayer {
+  id             String   @id @default(cuid())
+  tenantId       String
+  itemId         String
+  warehouseId    String
+  remainingQty   Decimal  @db.Decimal(14, 3)
+  remainingValue Decimal  @db.Decimal(14, 2)
+  unitCost       Decimal  @default(0) @db.Decimal(18, 6)
+  layerDate      DateTime
+  // traceability of the inbound move that created the layer
+  documentType   String
+  documentId     String
+  lineId         String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, itemId, warehouseId, createdAt])
+  @@index([tenantId, documentType, documentId, lineId])
 }

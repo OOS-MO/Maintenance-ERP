@@ -29,9 +29,8 @@ import { getInventorySettings } from "../../services/settings.js";
 import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, roundMoney, type Decimal } from "../commercial/money.js";
 import { ZDATE, lockTenantKey, notFound, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire } from "../finance/common.js";
-import { getBalance, lockStock, moveStock, roundQty } from "./stock.js";
+import { getBalance, issueCost, lockStock, moveStock, roundQty } from "./stock.js";
 import { ZQTY, ZUNIT } from "./receipts.js";
-import { lineCost } from "./issues.js";
 
 const lineSchema = z.object({ itemId: z.string().min(1), countedQty: ZQTY, unitCost: ZUNIT.optional() });
 const createSchema = z.object({
@@ -196,10 +195,10 @@ export default async function stockCountRoutes(app: FastifyInstance) {
           }
           diffValue = roundMoney(diff.times(unitCost));
         } else if (diff.lessThan(0)) {
-          // shortage: at the current average (full remaining value when counted to zero)
+          // shortage: at the current average / FIFO layers (full remaining value when counted to zero)
           movementType = "ISSUE";
           const outQty = diff.neg();
-          const cost = lineCost(outQty, b);
+          const cost = await issueCost(tx, tenantId, l.itemId, r.warehouseId, outQty);
           unitCost = cost.unitCost;
           diffValue = cost.cost.neg();
         } else {

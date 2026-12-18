@@ -22,7 +22,7 @@ import { getInventorySettings } from "../../services/settings.js";
 import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, roundMoney, type Decimal } from "../commercial/money.js";
 import { ZDATE, lockTenantKey, notFound, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire } from "../finance/common.js";
-import { getBalance, lockStock, moveStock, roundQty } from "./stock.js";
+import { getBalance, issueCost, lockStock, moveStock, roundQty } from "./stock.js";
 import { ZQTY, approvalFor, positiveQty } from "./receipts.js";
 
 const ISSUE_TYPES = ["WORK_ORDER", "TECHNICIAN", "INTERNAL_USE", "WRITE_OFF"] as const;
@@ -79,8 +79,9 @@ async function validateIssue(app: FastifyInstance, tenantId: string, data: { war
   return rows;
 }
 
-/** Cost of an issue line at the current moving average. Issuing the whole
- * remaining quantity takes the full remaining value (no rounding residue). */
+/** PART 07 weighted-average costing of one outbound line. Kept for the
+ * WEIGHTED_AVERAGE path (and as the fallback); FIFO tenants cost through
+ * `issueCost` (stock.ts), which dispatches on the valuation method. */
 export function lineCost(quantity: Decimal, onHand: { quantity: Decimal; value: Decimal; avgCost: Decimal }): { unitCost: Decimal; cost: Decimal } {
   if (quantity.equals(onHand.quantity)) return { unitCost: onHand.avgCost, cost: roundMoney(onHand.value) };
   return { unitCost: onHand.avgCost, cost: roundMoney(quantity.times(onHand.avgCost)) };
@@ -131,8 +132,8 @@ export default async function stockIssueRoutes(app: FastifyInstance) {
     // estimated cost for the approval decision (current weighted average)
     let estimate = new D(0);
     for (const r of rows) {
-      const b = await getBalance(app.prisma, tenantId, r.itemId, body.warehouseId);
-      estimate = estimate.plus(lineCost(r.quantity, b).cost);
+      const c = await issueCost(app.prisma, tenantId, r.itemId, body.warehouseId, r.quantity);
+      estimate = estimate.plus(c.cost);
     }
     estimate = roundMoney(estimate);
     const settings = await getInventorySettings(app, tenantId);
@@ -183,8 +184,8 @@ export default async function stockIssueRoutes(app: FastifyInstance) {
     });
     let estimate = new D(0);
     for (const row of rows) {
-      const b = await getBalance(app.prisma, tenantId, row.itemId, r.warehouseId);
-      estimate = estimate.plus(lineCost(row.quantity, b).cost);
+      const c = await issueCost(app.prisma, tenantId, row.itemId, r.warehouseId, row.quantity);
+      estimate = estimate.plus(c.cost);
     }
     estimate = roundMoney(estimate);
     const settings = await getInventorySettings(app, tenantId);
@@ -257,7 +258,8 @@ export default async function stockIssueRoutes(app: FastifyInstance) {
         if (b.quantity.lessThan(new D(l.quantity))) {
           throw new AppError(409, "INSUFFICIENT_STOCK", `Not enough stock of ${code} in warehouse ${warehouse.code}: on hand ${b.quantity.toString()}, requested ${new D(l.quantity).toString()}`);
         }
-        const { unitCost, cost } = lineCost(new D(l.quantity), b);
+        // method-aware cost (weighted average or FIFO layer consumption)
+        const { unitCost, cost } = await issueCost(tx, tenantId, l.itemId, r.warehouseId, new D(l.quantity));
         costTotal = costTotal.plus(cost);
         costs.push({ lineId: l.id, unitCost, cost, quantity: new D(l.quantity), itemId: l.itemId, itemCode: code });
       }

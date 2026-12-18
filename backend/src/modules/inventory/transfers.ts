@@ -21,9 +21,8 @@ import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../serv
 import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, type Decimal } from "../commercial/money.js";
 import { ZDATE, lockTenantKey, notFound, requireReason, requireState, toWire } from "../finance/common.js";
-import { getBalance, lockStock, moveStock, roundQty } from "./stock.js";
+import { getBalance, issueCost, lockStock, moveStock, roundQty } from "./stock.js";
 import { ZQTY, positiveQty } from "./receipts.js";
-import { lineCost } from "./issues.js";
 
 const lineSchema = z.object({ itemId: z.string().min(1), quantity: ZQTY });
 const createSchema = z.object({
@@ -187,7 +186,8 @@ export default async function stockTransferRoutes(app: FastifyInstance) {
         if (b.quantity.lessThan(new D(l.quantity))) {
           throw new AppError(409, "INSUFFICIENT_STOCK", `Not enough stock of ${code} in warehouse ${from.code}: on hand ${b.quantity.toString()}, required ${new D(l.quantity).toString()}`);
         }
-        const { unitCost, cost } = lineCost(new D(l.quantity), b);
+        // method-aware cost (weighted average or FIFO layer consumption)
+        const { unitCost, cost } = await issueCost(tx, tenantId, l.itemId, r.fromWarehouseId, new D(l.quantity));
         costs.push({ lineId: l.id, quantity: new D(l.quantity), unitCost, cost, itemId: l.itemId, itemCode: code });
       }
       const transferDate = r.transferDate;
