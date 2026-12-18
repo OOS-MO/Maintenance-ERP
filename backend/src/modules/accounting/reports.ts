@@ -50,7 +50,7 @@ export default async function reportRoutes(app: FastifyInstance) {
         where: {
           tenantId,
           accountId: a.id,
-          entry: { status: "POSTED", deletedAt: null, ...(to ? { entryDate: { lt: to } } : {}), ...(from ? { entryDate: { gte: from } } : {}) },
+          entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null, ...(to ? { entryDate: { lt: to } } : {}), ...(from ? { entryDate: { gte: from } } : {}) },
         },
         _sum: { baseDebit: true, baseCredit: true },
       });
@@ -101,11 +101,11 @@ export default async function reportRoutes(app: FastifyInstance) {
     const tenantId = req.user!.tenantId;
 
     const revenueRows = await prisma.journalLine.findMany({
-      where: { tenantId, entry: { status: "POSTED", deletedAt: null, entryDate: { gte: q.from, lt: q.to } }, account: { type: "REVENUE" }, ...(q.costCenterId ? { costCenterId: q.costCenterId } : {}) },
+      where: { tenantId, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null, entryDate: { gte: q.from, lt: q.to } }, account: { type: "REVENUE" }, ...(q.costCenterId ? { costCenterId: q.costCenterId } : {}) },
       include: { account: { select: { code: true, nameEn: true } }, costCenter: { select: { code: true, nameEn: true } } },
     });
     const expenseRows = await prisma.journalLine.findMany({
-      where: { tenantId, entry: { status: "POSTED", deletedAt: null, entryDate: { gte: q.from, lt: q.to } }, account: { type: "EXPENSE" }, ...(q.costCenterId ? { costCenterId: q.costCenterId } : {}) },
+      where: { tenantId, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null, entryDate: { gte: q.from, lt: q.to } }, account: { type: "EXPENSE" }, ...(q.costCenterId ? { costCenterId: q.costCenterId } : {}) },
       include: { account: { select: { code: true, nameEn: true } }, costCenter: { select: { code: true, nameEn: true } } },
     });
 
@@ -244,7 +244,7 @@ export default async function reportRoutes(app: FastifyInstance) {
       let total = new D(0);
       for (const a of cashAccounts) {
         const rows = await prisma.journalLine.aggregate({
-          where: { tenantId, accountId: a.id, entry: { status: "POSTED", deletedAt: null, ...(toExclusive ? { entryDate: { lt: toExclusive } } : {}) } },
+          where: { tenantId, accountId: a.id, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null, ...(toExclusive ? { entryDate: { lt: toExclusive } } : {}) } },
           _sum: { baseDebit: true, baseCredit: true },
         });
         total = total.plus(new D(rows._sum.baseDebit ?? 0)).minus(new D(rows._sum.baseCredit ?? 0));
@@ -259,7 +259,7 @@ export default async function reportRoutes(app: FastifyInstance) {
       where: {
         tenantId,
         accountId: { in: cashAccounts.map((a) => a.id) },
-        entry: { status: "POSTED", deletedAt: null, entryDate: { gte: q.from, lt: q.to } },
+        entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null, entryDate: { gte: q.from, lt: q.to } },
       },
       include: { account: { select: { code: true, nameEn: true } }, entry: { select: { entryNumber: true, entryDate: true, sourceType: true, sourceNumber: true, description: true } } },
     });

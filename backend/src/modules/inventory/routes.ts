@@ -1,8 +1,11 @@
 // ============================================================
 // /api/items, /api/item-categories, /api/uoms, /api/warehouses -
-// Inventory MASTER DATA ONLY (PART 02 §10).
-// No stock quantities, receipts, issues, transfers, adjustments,
-// valuation or inventory accounting in this PART.
+// Inventory MASTER DATA (PART 02 §10).
+// PART 07 adds the transaction layer (registered below, same
+// /api/inventory prefix): goods receipts, stock issues, balances,
+// movements and valuation (receipts.ts / issues.ts / stock-reports.ts).
+// Master-data "/:id" routes are registered AFTER the specific
+// transaction routes so "/balances", "/receipts", ... never match them.
 // ============================================================
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -11,6 +14,9 @@ import { AppError } from "../../plugins/errors.js";
 import { writeAudit, requestMeta } from "../../services/audit.js";
 import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../services/list-query.js";
 import type { Page } from "../../types.js";
+import stockReceiptRoutes from "./receipts.js";
+import stockIssueRoutes from "./issues.js";
+import stockReportRoutes from "./stock-reports.js";
 
 const codeField = z
   .string()
@@ -85,8 +91,13 @@ export default async function inventoryRoutes(app: FastifyInstance) {
   const MANAGE = "inventory.master.manage";
   const tenantOf = (req: FastifyRequest) => req.user!.tenantId;
 
+  // ---------------- PART 07 transaction routes (specific paths first) ----------------
+  await app.register(stockReceiptRoutes, { prefix: "" });
+  await app.register(stockIssueRoutes, { prefix: "" });
+  await app.register(stockReportRoutes, { prefix: "" });
+
   // ---------------- Item categories ----------------
-  app.get("/categories", { preHandler: [app.requirePermission(READ)] }, async (req) => {
+  app.get("/categories", { preHandler: [app.requireAnyPermission([READ, "inventory.transactions.view"])] }, async (req) => {
     const items = await app.prisma.itemCategory.findMany({
       where: { tenantId: tenantOf(req) },
       include: { _count: { select: { items: true } } },
@@ -148,7 +159,7 @@ export default async function inventoryRoutes(app: FastifyInstance) {
   });
 
   // ---------------- Units of measurement ----------------
-  app.get("/uoms", { preHandler: [app.requirePermission(READ)] }, async (req) => {
+  app.get("/uoms", { preHandler: [app.requireAnyPermission([READ, "inventory.transactions.view"])] }, async (req) => {
     const items = await app.prisma.unitOfMeasure.findMany({
       where: { tenantId: tenantOf(req) },
       include: { _count: { select: { items: true } } },
@@ -209,7 +220,7 @@ export default async function inventoryRoutes(app: FastifyInstance) {
   });
 
   // ---------------- Warehouses ----------------
-  app.get("/warehouses", { preHandler: [app.requirePermission(READ)] }, async (req) => {
+  app.get("/warehouses", { preHandler: [app.requireAnyPermission([READ, "inventory.transactions.view"])] }, async (req) => {
     const items = await app.prisma.warehouse.findMany({
       where: { tenantId: tenantOf(req) },
       orderBy: [{ isMain: "desc" }, { nameEn: "asc" }],
@@ -277,7 +288,7 @@ export default async function inventoryRoutes(app: FastifyInstance) {
   // reference them in the future Inventory PART).
 
   // ---------------- Inventory items ----------------
-  app.get("/", { preHandler: [app.requirePermission(READ)] }, async (req): Promise<Page<unknown>> => {
+  app.get("/", { preHandler: [app.requireAnyPermission([READ, "inventory.transactions.view"])] }, async (req): Promise<Page<unknown>> => {
     const q = listQuerySchema
       .extend({
         q: z.string().trim().max(120).optional(),

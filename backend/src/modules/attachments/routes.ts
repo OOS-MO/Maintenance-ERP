@@ -16,7 +16,8 @@ const ENTITY_TYPES = Object.keys(ATTACHABLE) as string[];
 
 /** Whitelisted attachment categories (PART 03 §11: before/during/
  * after photos, reports...). PART 02 entities default to GENERAL. */
-const ATTACHMENT_CATEGORIES = ["GENERAL", "PHOTO", "DOCUMENT", "BEFORE", "DURING", "AFTER", "REPORT"] as const;
+// PART 06: PAYMENT_PROOF for supplier bill / expense invoices & receipts
+const ATTACHMENT_CATEGORIES = ["GENERAL", "PHOTO", "DOCUMENT", "BEFORE", "DURING", "AFTER", "REPORT", "PAYMENT_PROOF"] as const;
 
 function attachmentUrl(entityType: string, entityId: string) {
   return `/api/attachments/${entityType}/${entityId}`;

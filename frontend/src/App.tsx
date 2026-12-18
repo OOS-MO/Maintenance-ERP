@@ -25,6 +25,9 @@ import InventoryItemsPage from "./pages/master/InventoryItemsPage";
 import ItemCategoriesPage from "./pages/master/ItemCategoriesPage";
 import UomsPage from "./pages/master/UomsPage";
 import WarehousesPage from "./pages/master/WarehousesPage";
+import GoodsReceiptsPage from "./pages/inventory/GoodsReceiptsPage";
+import GoodsIssuesPage from "./pages/inventory/GoodsIssuesPage";
+import StockBalancesPage from "./pages/inventory/StockBalancesPage";
 // PART 03 - Operations
 import RequestsPage from "./pages/ops/RequestsPage";
 import RequestDetailPage from "./pages/ops/RequestDetailPage";
@@ -43,6 +46,15 @@ import PricingRulesPage from "./pages/commercial/PricingRulesPage";
 import InspectionFeesPage from "./pages/commercial/InspectionFeesPage";
 // PART 05 - Accounting
 import AccountingDashboardPage from "./pages/accounting/AccountingDashboardPage";
+import FinanceDashboardPage from "./pages/finance/FinanceDashboardPage";
+import InvoicesPage from "./pages/finance/InvoicesPage";
+import InvoiceDetailPage from "./pages/finance/InvoiceDetailPage";
+import ReceiptsPage from "./pages/finance/ReceiptsPage";
+import PaymentsPage from "./pages/finance/PaymentsPage";
+import SupplierBillsPage from "./pages/finance/SupplierBillsPage";
+import ExpensesPage from "./pages/finance/ExpensesPage";
+import AdjustmentsPage from "./pages/finance/AdjustmentsPage";
+import FinanceReportsPage from "./pages/finance/ReportsPage";
 import ChartOfAccountsPage from "./pages/accounting/ChartOfAccountsPage";
 import JournalEntriesPage from "./pages/accounting/JournalEntriesPage";
 import JournalEntryDetailPage from "./pages/accounting/JournalEntryDetailPage";
@@ -106,6 +118,9 @@ export default function App() {
       <Route path="/inventory/categories" element={<RequireAuth permission="inventory.master.read"><ItemCategoriesPage /></RequireAuth>} />
       <Route path="/inventory/uoms" element={<RequireAuth permission="inventory.master.read"><UomsPage /></RequireAuth>} />
       <Route path="/inventory/warehouses" element={<RequireAuth permission="inventory.master.read"><WarehousesPage /></RequireAuth>} />
+      <Route path="/inventory/receipts" element={<RequireAuth permission="inventory.transactions.view"><GoodsReceiptsPage /></RequireAuth>} />
+      <Route path="/inventory/issues" element={<RequireAuth permission="inventory.transactions.view"><GoodsIssuesPage /></RequireAuth>} />
+      <Route path="/inventory/stock" element={<RequireAuth permission="inventory.transactions.view"><StockBalancesPage /></RequireAuth>} />
       {/* PART 03 - Operations */}
       <Route path="/operations/dashboard" element={<RequireAuth permission="operations_dashboard.view"><OpsDashboardPage /></RequireAuth>} />
       <Route path="/operations/requests" element={<RequireAuth permission="service_requests.view"><RequestsPage /></RequireAuth>} />
@@ -136,6 +151,16 @@ export default function App() {
       <Route path="/accounting/events" element={<RequireAuth permission="accounting.dashboard.view"><EventsPage /></RequireAuth>} />
       <Route path="/accounting/coa" element={<RequireAuth permission="accounting.coa.view"><ChartOfAccountsPage /></RequireAuth>} />
       <Route path="/accounting/settings" element={<RequireAuth permission="accounting.settings.manage"><AccountingSettingsPage /></RequireAuth>} />
+      {/* PART 06 - Finance */}
+      <Route path="/finance" element={<RequireAuth permission="finance_dashboard.view"><FinanceDashboardPage /></RequireAuth>} />
+      <Route path="/finance/invoices" element={<RequireAuth permission="invoices.view"><InvoicesPage /></RequireAuth>} />
+      <Route path="/finance/invoices/:id" element={<RequireAuth permission="invoices.view"><InvoiceDetailPage /></RequireAuth>} />
+      <Route path="/finance/receipts" element={<RequireAuth permission="receipts.view"><ReceiptsPage /></RequireAuth>} />
+      <Route path="/finance/payments" element={<RequireAuth permission="payments.view"><PaymentsPage /></RequireAuth>} />
+      <Route path="/finance/supplier-bills" element={<RequireAuth permission="supplier_bills.view"><SupplierBillsPage /></RequireAuth>} />
+      <Route path="/finance/expenses" element={<RequireAuth permission="expenses.view"><ExpensesPage /></RequireAuth>} />
+      <Route path="/finance/adjustments" element={<RequireAuth permission="invoices.view"><AdjustmentsPage /></RequireAuth>} />
+      <Route path="/finance/reports" element={<RequireAuth permission="invoices.view"><FinanceReportsPage /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

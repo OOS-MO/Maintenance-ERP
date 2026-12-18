@@ -25,6 +25,7 @@ declare module "fastify" {
     authenticate: (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>;
     /** Returns a preHandler enforcing the given permission code */
     requirePermission: (code: string) => (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>;
+    requireAnyPermission: (codes: string[]) => (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>;
     /** Throws AppError with statusCode + machine-readable code */
     AppError: new (statusCode: number, code: string, message: string) => Error;
   }

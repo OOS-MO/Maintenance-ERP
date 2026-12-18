@@ -170,6 +170,68 @@ export async function getAccountingSettings(app: FastifyInstance, tenantId: stri
   return parsed.data;
 }
 
+// ---------- PART 06 - finance settings module ----------
+// Defaults = proposed policy (docs/FINANCE_POLICY_QUESTIONS.md). All
+// thresholds are configuration, never code.
+const moneyString = z.string().regex(/^\d+(\.\d{1,2})?$/, "Amount must be a non-negative decimal string");
+export const financeSettingsSchema = z.object({
+  invoices: z.object({ requireApproval: z.boolean(), defaultDueDays: z.number().int().min(0).max(365) }),
+  receipts: z.object({ allowOverAllocation: z.boolean() }),
+  payments: z.object({ approvalThreshold: moneyString }),
+  supplierBills: z.object({ requireApproval: z.boolean(), requireAttachment: z.boolean(), defaultDueDays: z.number().int().min(0).max(365) }),
+  expenses: z.object({ requireApproval: z.boolean(), approvalThreshold: moneyString, requireAttachment: z.boolean() }),
+  creditNotes: z.object({ requireApproval: z.boolean() }),
+  refunds: z.object({ requireApproval: z.boolean() }),
+});
+export type FinanceSettings = z.infer<typeof financeSettingsSchema>;
+export const DEFAULT_FINANCE_SETTINGS: FinanceSettings = {
+  invoices: { requireApproval: false, defaultDueDays: 14 },
+  receipts: { allowOverAllocation: false },
+  payments: { approvalThreshold: "5000.00" },
+  supplierBills: { requireApproval: false, requireAttachment: true, defaultDueDays: 30 },
+  expenses: { requireApproval: true, approvalThreshold: "1000.00", requireAttachment: true },
+  creditNotes: { requireApproval: true },
+  refunds: { requireApproval: true },
+};
+export async function getFinanceSettings(app: FastifyInstance, tenantId: string): Promise<FinanceSettings> {
+  const raw = await getModuleSettings(app, tenantId, "finance");
+  if (Object.keys(raw).length === 0) return DEFAULT_FINANCE_SETTINGS; // documented fallback (isolated tenants)
+  const parsed = financeSettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Finance settings are invalid - re-run the seed or fix Settings > Finance");
+  }
+  return parsed.data;
+}
+
+// ---------- PART 07 - inventory transactions settings module ----------
+// Threshold "0" = amount-based approval disabled for that document.
+// Valuation method: moving weighted average per item + warehouse
+// (docs/INVENTORY_RULES.md); the enum exists so a future FIFO method can
+// be added without a schema break - only WEIGHTED_AVERAGE is accepted.
+export const inventorySettingsSchema = z.object({
+  receipts: z.object({ requireApproval: z.boolean(), approvalThreshold: moneyString }),
+  issues: z.object({ requireApproval: z.boolean(), approvalThreshold: moneyString }),
+  valuation: z.object({ method: z.enum(["WEIGHTED_AVERAGE"]) }),
+  // GL account credited when a receipt has no supplier (contributed stock)
+  openingCreditAccount: z.string().trim().min(1).max(20),
+});
+export type InventorySettings = z.infer<typeof inventorySettingsSchema>;
+export const DEFAULT_INVENTORY_SETTINGS: InventorySettings = {
+  receipts: { requireApproval: false, approvalThreshold: "10000.00" },
+  issues: { requireApproval: false, approvalThreshold: "0" },
+  valuation: { method: "WEIGHTED_AVERAGE" },
+  openingCreditAccount: "3100",
+};
+export async function getInventorySettings(app: FastifyInstance, tenantId: string): Promise<InventorySettings> {
+  const raw = await getModuleSettings(app, tenantId, "inventory");
+  if (Object.keys(raw).length === 0) return DEFAULT_INVENTORY_SETTINGS; // documented fallback (isolated tenants)
+  const parsed = inventorySettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Inventory settings are invalid - re-run the seed or fix Settings > Inventory");
+  }
+  return parsed.data;
+}
+
 export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   company: companySchema as unknown as z.ZodType<Record<string, unknown>>,
   branding: brandingSchema as unknown as z.ZodType<Record<string, unknown>>,
@@ -182,6 +244,10 @@ export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> =
   pricing: pricingModuleSchema as unknown as z.ZodType<Record<string, unknown>>,
   // PART 05 - accounting
   accounting: accountingSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  // PART 06 - finance
+  finance: financeSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  // PART 07 - inventory transactions
+  inventory: inventorySettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
 };
 
 export type AuthSettings = z.infer<typeof authSettingsSchema>;

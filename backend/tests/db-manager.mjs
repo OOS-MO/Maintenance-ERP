@@ -18,7 +18,7 @@
 // (POSIX: signal the detached process group; Windows: taskkill the
 // process tree).
 // ============================================================
-import { execFile, spawn } from "node:child_process";
+import { exec, execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const BACKEND = path.join(ROOT, "backend");
 const STATE_FILE = path.join(ROOT, ".pgtest", "state.json");
-const PORT = 54330;
+// PG_TEST_PORT lets a developer move the embedded test database when the
+// default port is held by a stale process (Windows zombies).
+const PORT = Number(process.env.PG_TEST_PORT ?? 54330);
 const TEST_URL = `postgresql://postgres:postgres@127.0.0.1:${PORT}/oos_erp_test?schema=public`;
 
 const IS_WIN = process.platform === "win32";
@@ -44,10 +46,22 @@ function backendBin(tool) {
   return path.join(BACKEND, "node_modules", ".bin", IS_WIN ? `${tool}.cmd` : tool);
 }
 
-/** execFile a tool; on Windows .cmd shims must run through cmd.exe. */
+/** execFile a tool; on Windows .cmd shims must run through cmd.exe.
+ *  T1b (PART 06): pass the tool path as its own argv entry (Node quotes
+ *  arguments containing spaces itself); never embed quotes - cmd.exe
+ *  then receives \"...\" literally and fails on paths with spaces. */
 async function runTool(tool, args, opts) {
   if (IS_WIN) {
-    await run("cmd.exe", ["/c", `"${backendBin(tool)}"`, ...args], opts);
+    const line = [backendBin(tool), ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+    await new Promise((resolve, reject) => {
+      exec(line, { cwd: opts.cwd, env: opts.env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) {
+          err.stdout = stdout;
+          err.stderr = stderr;
+          reject(err);
+        } else resolve({ stdout, stderr });
+      });
+    });
   } else {
     await run(backendBin(tool), args, opts);
   }

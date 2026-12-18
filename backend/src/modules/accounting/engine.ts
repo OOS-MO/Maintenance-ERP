@@ -586,7 +586,7 @@ export async function accountBaseMovement(
     tenantId,
     accountId,
     entry: {
-      status: "POSTED",
+      status: { in: ["POSTED", "REVERSED"] },
       deletedAt: null,
       ...(to ? { entryDate: { lt: to } } : {}),
       ...(from ? { entryDate: { gte: from } } : {}),

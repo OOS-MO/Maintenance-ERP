@@ -94,6 +94,17 @@ export function installAuth(app: FastifyInstance) {
   app.decorate("authenticate", function (this: FastifyInstance, req: FastifyRequest, reply: FastifyReply) {
     return authenticate.call(this, req, reply);
   });
+  /** PART 07: any one of the codes grants access (selectors that need
+   * master data from another module's read permission, e.g. storekeepers
+   * reading items/warehouses to record receipts and issues). */
+  app.decorate("requireAnyPermission", (codes: string[]) => {
+    return async function (this: FastifyInstance, req: FastifyRequest, reply: FastifyReply) {
+      await authenticate.call(this, req, reply);
+      if (!codes.some((c) => req.user?.permissions.has(c))) {
+        throw new AppError(403, "FORBIDDEN", `Missing permission: one of ${codes.join(", ")}`);
+      }
+    }.bind(app);
+  });
   app.decorate("requirePermission", (code: string) => {
     return async function (this: FastifyInstance, req: FastifyRequest, reply: FastifyReply) {
       await authenticate.call(this, req, reply);

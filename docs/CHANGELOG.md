@@ -1,4 +1,75 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.7.0 - PART 07: Inventory Transactions (Goods Receipts, Stock Issues, Valuation, COGS) (2026-12-18)
+### Added
+- **Migration `20261220000000_part07_inventory`** (new tables only): enums
+  `StockDocStatus`, `StockIssueType`, `StockMovementType`, the
+  `JournalSourceType` values `STOCK_RECEIPT` / `STOCK_ISSUE`, and the tables
+  `StockReceipt` + `StockReceiptLine`, `StockIssue` + `StockIssueLine`,
+  `StockBalance` (moving weighted average per item + warehouse) and
+  `InventoryMovement` (immutable stock ledger).
+- **Inventory transactions (`src/modules/inventory/`)**: goods receipts
+  (`receipts.ts`, GRN) and stock issues (`issues.ts`, WORK_ORDER /
+  TECHNICIAN / INTERNAL_USE / WRITE_OFF), stock reports (`stock-reports.ts`:
+  balances, movement ledger, valuation, item stock card), valuation engine
+  (`stock.ts`: per-item locking, moving weighted average, residue-free
+  full-quantity issues). All postings go through `postFinance` /
+  `reverseFinance` (rules `INVENTORY_RECEIPT`, `INVENTORY_COGS`,
+  `INVENTORY_ISSUE` - PART 05 placeholders upgraded from PENDING_POLICY to
+  ACTIVE), idempotency keys, four-eyes approval, reversal with reasons.
+- **PART 06 integration**: goods receipts create AP open items
+  (`originType = STOCK_RECEIPT`) settled FIFO by supplier payments (or by
+  explicit allocations); payment reversal restores the receipt balance;
+  supplier statements list goods receipts.
+- **Seed / settings**: permissions `inventory.transactions.view`,
+  `inventory.receipts.*`, `inventory.issues.*`, `inventory.valuation.view`,
+  `inventory.settings.manage`; system roles INVENTORY_MANAGER and
+  STOREKEEPER; ACCOUNTANT view grants; sequences GRN / ISS; inventory
+  settings module (`receipts`, `issues` approval thresholds, `valuation`,
+  `openingCreditAccount`).
+- **Auth**: `requireAnyPermission` decorator; items / categories / UoMs /
+  warehouses can be read with `inventory.master.read` or
+  `inventory.transactions.view` (selectors for storekeepers).
+- **Frontend (PART 07)**: Goods Receipts, Stock Issues, Stock Levels &
+  Valuation pages under `frontend/src/pages/inventory/`, "Inventory" sidebar
+  group, routes `/inventory/receipts`, `/inventory/issues`,
+  `/inventory/stock`.
+- **Docs**: `docs/INVENTORY_RULES.md`, `docs/PART07_IMPLEMENTATION_REPORT.md`.
+- **Tests**: `inventory-receipts`, `inventory-issues` (receipt -> valuation
+  -> issue -> COGS, weighted average, residue handling, reversal, approval,
+  RBAC, cross-tenant isolation, payments settlement). Full backend suite:
+  Full backend suite: 42 files / 383 tests passing (was 40 files / 361); frontend `tsc` + `vite build` clean.
+### Fixed
+- Test helper: permission grants invalidate the 30 s auth permission cache
+  (`invalidatePermissionsFor`) so freshly granted inventory permissions are
+  visible immediately.
+
+## 0.6.0 - PART 06: Finance (Invoices, Receipts, Payables, Payments, Expenses) (2026-12-18)
+### Added
+- **Migration `20261219000000_part06_finance`** (new tables only): customer
+  invoices from quotations (`CustomerInvoice` + lines), `CustomerReceipt` +
+  `ReceiptAllocation`, `CustomerAdvance`, `CreditNote`, `Refund`,
+  `SupplierBill` + lines, `Payment` + `PaymentAllocation`, `Expense`,
+  `ExpenseCategory`, plus the finance permission set and document number
+  series (INV, RCP, CRN, SB, EXP, REF, PAY).
+- **Finance service (`src/modules/finance/`)** on top of the PART 05 engine:
+  every document posts through `postFinance`/`reverseFinance` (posting rules
+  `INVOICE`, `CUSTOMER_RECEIPT`, `CUSTOMER_RECEIPT_TECHNICIAN`, `CREDIT_NOTE`,
+  `REFUND`, `SUPPLIER_BILL`, `PAYMENT`, `EXPENSE` seeded in `finance-seed.ts`).
+  FIFO allocation per party with row-level locks, four-eyes approval,
+  attachment requirement for supplier bills / expenses, statements, aging,
+  finance dashboard, control-account reconciliation, finance settings.
+- **Frontend (PART 06)**: Finance Dashboard, Invoices (list + detail with
+  print), Receipts, Payments, Supplier Bills, Expenses, Credit Notes &
+  Refunds, Finance Reports (aging, reconciliation, statements, settings),
+  shared `components/finance.tsx`; sidebar "Finance" group and routes.
+- **Tests**: `finance-invoices`, `finance-receipts`, `finance-suppliers`,
+  `finance-adjustments-reports` (45 tests). Full backend suite: 361 tests in
+  40 files passing; frontend `tsc` + `vite build` clean.
+### Fixed (PART 05 ledger scope)
+- Ledger movements, trial-balance inputs, cash/bank balances, accounting
+  admin reports and finance reconciliation now count `REVERSED` originals as
+  well as their reversal entries, so a reversed posting nets to zero in every
+  balance report (previously only the reversal side was counted).
 
 ## 0.5.0 — PART 05: Accounting Engine (2026-12-18)
 

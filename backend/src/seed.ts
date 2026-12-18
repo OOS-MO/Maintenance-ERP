@@ -20,6 +20,8 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { seedAccounting } from "./accounting-seed.js";
+import { seedFinance, FINANCE_PERMISSIONS, FINANCE_MANAGER_CODES, CASHIER_CODES } from "./finance-seed.js";
+import { seedInventory, INVENTORY_PERMISSIONS, INVENTORY_MANAGER_CODES, STOREKEEPER_CODES, INVENTORY_VIEW_CODES } from "./inventory-seed.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
@@ -158,7 +160,8 @@ const PERMISSIONS = [
   { code: "accounting.opening_balance.post", module: "accounting", description: "Post the opening-balance journal (locked-period exception)" },
 ];
 
-const ALL_PERMISSION_CODES = PERMISSIONS.map((p) => p.code);
+const ALL_PERMISSIONS = [...PERMISSIONS, ...FINANCE_PERMISSIONS, ...INVENTORY_PERMISSIONS];
+const ALL_PERMISSION_CODES = ALL_PERMISSIONS.map((p) => p.code);
 
 // ADMIN baseline (PART 04 §13): the operational commercial set, but
 // WITHOUT pricing.manage, pricing.rules.manage, quotations.approve_internal,
@@ -195,6 +198,9 @@ const ADMIN_PERMISSION_CODES = [
   "suppliers.update",
   "services.read",
   "inventory.master.read",
+  // PART 07 - inventory transactions (read-only view for ADMIN; posting,
+  // approvals, reversals and settings stay with INVENTORY_MANAGER)
+  ...INVENTORY_VIEW_CODES,
   // PART 03 - operational subset (overrides and checklist-template
   // management stay with SUPER_ADMIN: they bypass operational
   // safeguards / shape the completion contract)
@@ -476,7 +482,7 @@ async function main() {
 
   // 2. Permission catalog (upsert: adds new PART 04 permissions,
   //    updates descriptions, never removes)
-  for (const p of PERMISSIONS) {
+  for (const p of ALL_PERMISSIONS) {
     await prisma.permission.upsert({
       where: { code: p.code },
       update: { module: p.module, description: p.description },
@@ -520,6 +526,29 @@ async function main() {
     },
   });
 
+  // PART 06 - finance roles (upsert-only baselines, see finance-seed.ts)
+  const financeManager = await prisma.role.upsert({
+    where: { tenantId_code: { tenantId: tenant.id, code: "FINANCE_MANAGER" } },
+    update: { name: "Finance Manager" },
+    create: { tenantId: tenant.id, code: "FINANCE_MANAGER", name: "Finance Manager", description: "Full finance authority (system role, PART 06)", isSystem: true },
+  });
+  const cashier = await prisma.role.upsert({
+    where: { tenantId_code: { tenantId: tenant.id, code: "CASHIER" } },
+    update: { name: "Cashier" },
+    create: { tenantId: tenant.id, code: "CASHIER", name: "Cashier", description: "Front-desk collection (system role, PART 06)", isSystem: true },
+  });
+  // PART 07 - inventory transactions roles (see inventory-seed.ts)
+  const inventoryManager = await prisma.role.upsert({
+    where: { tenantId_code: { tenantId: tenant.id, code: "INVENTORY_MANAGER" } },
+    update: { name: "Inventory Manager" },
+    create: { tenantId: tenant.id, code: "INVENTORY_MANAGER", name: "Inventory Manager", description: "Full inventory transactions authority (system role, PART 07)", isSystem: true },
+  });
+  const storekeeper = await prisma.role.upsert({
+    where: { tenantId_code: { tenantId: tenant.id, code: "STOREKEEPER" } },
+    update: { name: "Storekeeper" },
+    create: { tenantId: tenant.id, code: "STOREKEEPER", name: "Storekeeper", description: "Warehouse desk (system role, PART 07)", isSystem: true },
+  });
+
   // 3a. Role permissions - migration-safe (PART 04 §13):
   //  * SUPER_ADMIN is always reset to the full catalog.
   //  * ADMIN / COMMERCIAL_OFFICER are UPSERT-ONLY: missing baseline
@@ -533,6 +562,10 @@ async function main() {
   const baselines: { roleId: string; codes: string[] }[] = [
     { roleId: admin.id, codes: ADMIN_PERMISSION_CODES },
     { roleId: commercialOfficer.id, codes: COMMERCIAL_OFFICER_PERMISSION_CODES },
+    { roleId: financeManager.id, codes: FINANCE_MANAGER_CODES },
+    { roleId: cashier.id, codes: CASHIER_CODES },
+    { roleId: inventoryManager.id, codes: INVENTORY_MANAGER_CODES },
+    { roleId: storekeeper.id, codes: STOREKEEPER_CODES },
   ];
   for (const baseline of baselines) {
     const wanted = await prisma.permission.findMany({ where: { code: { in: baseline.codes } } });
@@ -664,6 +697,16 @@ async function main() {
   // settings, sequences, cash/bank accounts, cost centers, ACCOUNTANT
   // role). Idempotent upserts - see src/accounting-seed.ts.
   await seedAccounting(prisma, tenant.id, ACCOUNTANT_PERMISSION_CODES);
+
+  // 11. PART 06 - finance seed (expense categories, finance settings,
+  // sequences, posting-rule templates, FINANCE_MANAGER/CASHIER roles,
+  // ACCOUNTANT finance grants). Idempotent - see src/finance-seed.ts.
+  await seedFinance(prisma, tenant.id);
+
+  // 12. PART 07 - inventory transactions seed (settings, sequences,
+  // posting-rule templates, INVENTORY_MANAGER/STOREKEEPER roles,
+  // ACCOUNTANT view grants). Idempotent - see src/inventory-seed.ts.
+  await seedInventory(prisma, tenant.id);
 
   console.log(`Seed complete. Tenant: ${tenant.name} (${tenant.slug})`);
 }

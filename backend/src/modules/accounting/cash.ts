@@ -62,7 +62,7 @@ export default async function cashRoutes(app: FastifyInstance) {
     const out = [];
     for (const a of accounts) {
       const rows = await app.prisma.journalLine.aggregate({
-        where: { tenantId: req.user!.tenantId, accountId: a.accountId, entry: { status: "POSTED", deletedAt: null } },
+        where: { tenantId: req.user!.tenantId, accountId: a.accountId, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null } },
         _sum: { baseDebit: true, baseCredit: true },
       });
       out.push({
@@ -123,7 +123,7 @@ export default async function cashRoutes(app: FastifyInstance) {
     if (!clearingAccount) throw new AppError(500, "ACCOUNT_MISSING", "Technician Cash Clearing account 1150 is not seeded");
 
     const rows = await app.prisma.journalLine.aggregate({
-      where: { tenantId, accountId: clearingAccount.id, entry: { status: "POSTED", deletedAt: null } },
+      where: { tenantId, accountId: clearingAccount.id, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null } },
       _sum: { baseDebit: true, baseCredit: true },
     });
     const glBalance = new D(rows._sum.baseDebit ?? 0).minus(new D(rows._sum.baseCredit ?? 0));

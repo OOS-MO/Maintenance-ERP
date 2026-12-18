@@ -20,7 +20,7 @@ import { createCommercialBase, publishFixedPrice, type CommercialBase } from "./
 const run = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BACKEND = path.resolve(HERE, "..");
-const TEST_DB_URL = "postgresql://postgres:postgres@127.0.0.1:54330/oos_erp_test?schema=public";
+const TEST_DB_URL = `postgresql://postgres:postgres@127.0.0.1:${process.env.PG_TEST_PORT ?? 54330}/oos_erp_test?schema=public`;
 
 let app: FastifyInstance;
 let admin: Awaited<ReturnType<typeof loginAdmin>>;
@@ -234,7 +234,8 @@ describe("PART 04 §13 - migration-safe (upsert-only) permission seeding", () =>
     });
 
     // re-run the seed exactly like a deployment would
-    await run(process.execPath, [path.join(BACKEND, "node_modules", ".bin", "tsx"), "src/seed.ts"], {
+    // (Windows: run the tsx CLI entry directly; node_modules/.bin holds POSIX shims)
+    await run(process.execPath, [path.join(BACKEND, "node_modules", "tsx", "dist", "cli.mjs"), "src/seed.ts"], {
       cwd: BACKEND,
       env: {
         ...process.env,

@@ -10,7 +10,7 @@
 
 generator client {
   provider = "prisma-client-js"
-  // T8 (PART 04 §3): the schema lives in database/schema/, so the
+  // T8 (PART 04 Â§3): the schema lives in database/schema/, so the
   // default output resolves to the REPO-ROOT node_modules - a different
   // client copy than the one backend TypeScript resolves. Pin the output
   // to backend/node_modules so `@prisma/client` (a backend dependency)
@@ -93,6 +93,29 @@ model Tenant {
   customerOpenItems  CustomerOpenItem[]
   supplierOpenItems  SupplierOpenItem[]
   technicianOpenItems TechnicianOpenItem[]
+
+  // PART 06 - finance
+  customerInvoices   CustomerInvoice[]
+  customerInvoiceLines CustomerInvoiceLine[]
+  customerReceipts   CustomerReceipt[]
+  receiptAllocations ReceiptAllocation[]
+  customerAdvances   CustomerAdvance[]
+  payments           Payment[]
+  paymentAllocations PaymentAllocation[]
+  supplierBills      SupplierBill[]
+  supplierBillLines  SupplierBillLine[]
+  expenseCategories  ExpenseCategory[]
+  expenses           Expense[]
+  creditNotes        CreditNote[]
+  refunds            Refund[]
+  // PART 07 - inventory transactions
+  stockReceipts      StockReceipt[]
+  stockReceiptLines  StockReceiptLine[]
+  stockIssues        StockIssue[]
+  stockIssueLines    StockIssueLine[]
+  stockBalances      StockBalance[]
+  inventoryMovements InventoryMovement[]
+
 }
 
 // ------------------------- Identity & Access -------------------------
@@ -208,7 +231,7 @@ model Session {
 // ------------------------- Configuration -------------------------
 
 // Centralized settings store: module + key -> JSON value.
-// Every configurable value is persisted here (Master Instructions §7).
+// Every configurable value is persisted here (Master Instructions Â§7).
 model Setting {
   id        String   @id @default(cuid())
   tenantId  String
@@ -981,6 +1004,14 @@ enum AttachmentEntityType {
   QUOTATION_DECISION
   INSPECTION_FEE
   PRICE_LIST
+  // PART 06 - finance
+  INVOICE
+  RECEIPT
+  PAYMENT
+  SUPPLIER_BILL
+  EXPENSE
+  CREDIT_NOTE
+  REFUND
 }
 
 // Photo/document classification for operational attachments
@@ -996,6 +1027,7 @@ enum AttachmentCategory {
   // PART 04 - commercial categories
   CUSTOMER_APPROVAL
   SUPPLIER_INVOICE
+  PAYMENT_PROOF
 }
 
 // Polymorphic link between a StoredFile and a master-data entity.
@@ -1061,7 +1093,7 @@ enum ServiceRequestStatus {
 
 // A maintenance issue or service demand received from a customer.
 // Every incoming request must pass the review workflow before it
-// becomes approved operational work (PART 03 §4).
+// becomes approved operational work (PART 03 Â§4).
 model ServiceRequest {
   id                 String               @id @default(cuid())
   tenantId           String
@@ -1133,7 +1165,7 @@ enum InspectionResult {
 
 // Assessment of a reported issue before the next operational step is
 // decided. Multiple records per request are allowed and the complete
-// history is preserved (PART 03 §5). No costs or commitments.
+// history is preserved (PART 03 Â§5). No costs or commitments.
 model Inspection {
   id                   String           @id @default(cuid())
   tenantId             String
@@ -1211,7 +1243,7 @@ enum WorkOrderStatus {
 }
 
 // The official operational instruction for executing an approved
-// maintenance job (PART 03 §6).
+// maintenance job (PART 03 Â§6).
 model WorkOrder {
   id                        String           @id @default(cuid())
   tenantId                  String
@@ -1242,11 +1274,11 @@ model WorkOrder {
   // the approved quotation this work order was created from (or linked
   // to when created earlier, e.g. the emergency exception)
   quotationId               String?           @unique
-  // audited emergency exception (§9): execution started before
+  // audited emergency exception (Â§9): execution started before
   // quotation approval - drives the "unapproved executed jobs" list
   executedWithoutApproval       Boolean  @default(false)
   executedWithoutApprovalReason String?
-  // supplemental-quotation gate (§9): ADDITIONAL_WORK_REQUIRED sets
+  // supplemental-quotation gate (Â§9): ADDITIONAL_WORK_REQUIRED sets
   // this; cleared when the supplemental quotation decision is recorded
   supplementalRequired       Boolean  @default(false)
   approvedBy                String?
@@ -1317,7 +1349,7 @@ enum AssignmentStatus {
 }
 
 // Assignment history as rows: reassignment ends the previous row and
-// creates a new one - rows are never deleted (PART 03 §7).
+// creates a new one - rows are never deleted (PART 03 Â§7).
 model WorkOrderAssignment {
   id                      String           @id @default(cuid())
   tenantId                String
@@ -1347,7 +1379,7 @@ model WorkOrderAssignment {
 
 // One row = one appointment slot. Rescheduling supersedes the previous
 // row (supersededAt) and appends a new one with a mandatory reason;
-// overlap detection considers only active slots (PART 03 §8).
+// overlap detection considers only active slots (PART 03 Â§8).
 model WorkOrderSchedule {
   id                String    @id @default(cuid())
   tenantId          String
@@ -1376,7 +1408,7 @@ model WorkOrderSchedule {
 
 // Current execution record for a work order (one row per WO,
 // updatable by the operations coordinator on behalf of the
-// technician - no separate mobile app in this phase, PART 03 §9).
+// technician - no separate mobile app in this phase, PART 03 Â§9).
 model WorkExecution {
   id                          String   @id @default(cuid())
   tenantId                    String
@@ -1417,7 +1449,7 @@ enum ExecutionEventType {
   CORRECTION
 }
 
-// Append-only operational history (PART 03 §9). No route ever mutates
+// Append-only operational history (PART 03 Â§9). No route ever mutates
 // or deletes an event; corrections are new CORRECTION events that
 // reference the corrected event with a mandatory reason.
 model ExecutionEvent {
@@ -1452,7 +1484,7 @@ enum CompletionStatus {
   REJECTED
 }
 
-// Structured completion report (PART 03 §10). Parts are described in
+// Structured completion report (PART 03 Â§10). Parts are described in
 // free text only - no stock transactions in this phase.
 model WorkCompletion {
   id                  String           @id @default(cuid())
@@ -1486,7 +1518,7 @@ enum VerificationDecision {
 }
 
 // An authorized operations supervisor verifies (or rejects) a
-// submitted completion. Rejections require a reason (PART 03 §10).
+// submitted completion. Rejections require a reason (PART 03 Â§10).
 model WorkVerification {
   id               String              @id @default(cuid())
   tenantId         String
@@ -1506,7 +1538,7 @@ model WorkVerification {
 }
 
 // Configurable completion checklist items per service category
-// (PART 03 §10). Administrators manage the templates; the completion
+// (PART 03 Â§10). Administrators manage the templates; the completion
 // submission validates every active item is checked.
 model CompletionChecklistItem {
   id         String           @id @default(cuid())
@@ -1534,7 +1566,7 @@ model CompletionChecklistItem {
 // as Decimal(14,2) amounts with the currency code next to every
 // amount; quantities Decimal(12,3); tax rates Decimal(5,2); exchange
 // rates Decimal(18,8). No invoicing, accounting, stock or payroll
-// logic in this PART (PART 04 §15).
+// logic in this PART (PART 04 Â§15).
 
 enum ServicePriceType {
   FIXED
@@ -1705,6 +1737,7 @@ model InspectionFee {
   includedInQuotations Quotation[]      @relation("QuotationInspectionFee")
   quotationLines     QuotationLine[]    @relation("QuotationLineInspectionFee")
   remittanceFees     TechnicianCashRemittanceFee[] @relation("RemittanceFeeLink")
+  journalEntry       JournalEntry?       @relation("InspectionFeeJournal", fields: [journalEntryId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, feeNumber])
   @@index([tenantId, status])
@@ -1715,6 +1748,7 @@ model InspectionFee {
   @@index([inspectionId])
   @@index([technicianId])
   @@index([deductedInQuotationId])
+  @@index([journalEntryId])
 }
 
 enum QuotationStatus {
@@ -1817,9 +1851,9 @@ model Quotation {
   workOrder               WorkOrder?       @relation("QuotationWorkOrder", fields: [workOrderId], references: [id])
   addendumOfWorkOrder     WorkOrder?       @relation("QuotationAddendumOf", fields: [addendumOfWorkOrderId], references: [id])
   decisionEvidenceFile    StoredFile?      @relation("QuotationDecisionEvidence", fields: [decisionEvidenceFileId], references: [id])
-  // the work order created from this quotation (conversion, §9)
+  // the work order created from this quotation (conversion, Â§9)
   convertedWorkOrder      WorkOrder?       @relation("WorkOrderQuotation")
-  // back-link written transactionally at fee deduction time (§7)
+  // back-link written transactionally at fee deduction time (Â§7)
   deductedFee             InspectionFee?    @relation("FeeDeductedInQuotation")
   decisionRecordedByUser  User?            @relation("QuotationDecisionRecorder", fields: [decisionRecordedBy], references: [id])
   internalApprovedByUser  User?            @relation("QuotationInternalApprover", fields: [internalApprovedBy], references: [id])
@@ -2050,6 +2084,11 @@ enum JournalSourceType {
   PAYMENT
   SUPPLIER_BILL
   EXPENSE
+  CREDIT_NOTE
+  REFUND
+  // PART 07 - inventory transactions
+  STOCK_RECEIPT
+  STOCK_ISSUE
 }
 
 model JournalEntry {
@@ -2100,6 +2139,7 @@ model JournalEntry {
   @@index([tenantId, periodId, status])
   @@index([tenantId, sourceType, sourceId])
   @@index([reversalOfId])
+  inspectionFees InspectionFee[] @relation("InspectionFeeJournal")
 }
 
 model JournalLine {
@@ -2441,4 +2481,673 @@ model TechnicianOpenItem {
   @@unique([tenantId, originType, originId])
   @@index([tenantId, technicianId, status])
   @@index([tenantId, dueDate])
+}
+
+// ============================================================
+// PART 06 - Finance (documents layer driving the PART 05 engine)
+// Money: Decimal(14,2); amounts on the wire are strings.
+// Posted documents are immutable; corrections = reversal / credit note.
+// ============================================================
+
+enum InvoiceStatus {
+  DRAFT
+  PENDING_APPROVAL
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  CREDITED
+  VOID
+}
+enum InvoiceLineType {
+  SERVICE
+  LABOR
+  PART
+  SURCHARGE
+  DISCOUNT
+  INSPECTION_FEE_DEDUCTION
+  OTHER
+}
+enum ReceiptStatus {
+  DRAFT
+  POSTED
+  REVERSED
+}
+enum CollectorType {
+  COMPANY
+  TECHNICIAN
+}
+enum FundMethod {
+  CASH
+  BANK
+}
+enum PaymentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  POSTED
+  REVERSED
+  CANCELLED
+}
+enum PayeeType {
+  SUPPLIER
+  TECHNICIAN
+  OTHER
+}
+enum SupplierBillStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  POSTED
+  VOID
+  REVERSED
+}
+enum ExpenseStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  POSTED
+  VOID
+  REVERSED
+}
+enum CreditNoteStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  POSTED
+  REVERSED
+}
+enum RefundStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  POSTED
+  REVERSED
+}
+enum AdvanceStatus {
+  OPEN
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+enum BillLineType {
+  EXPENSE
+  PARTS
+  SERVICES
+  OTHER
+}
+
+model CustomerInvoice {
+  id                 String        @id @default(cuid())
+  tenantId           String
+  invoiceNumber      String
+  status             InvoiceStatus @default(DRAFT)
+  quotationId        String
+  quotationNumber    String
+  revision           Int
+  workOrderId        String?
+  customerId         String
+  propertyId         String
+  categoryId         String?
+  currency           String        @default("EGP")
+  exchangeRate       Decimal       @db.Decimal(18, 8)
+  issueDate          DateTime?
+  dueDate            DateTime?
+  subtotal           Decimal       @default(0) @db.Decimal(14, 2)
+  surchargeTotal     Decimal       @default(0) @db.Decimal(14, 2)
+  partsTotal         Decimal       @default(0) @db.Decimal(14, 2)
+  discountTotal      Decimal       @default(0) @db.Decimal(14, 2)
+  taxTotal           Decimal       @default(0) @db.Decimal(14, 2)
+  inspectionFeeDeduction Decimal   @default(0) @db.Decimal(14, 2)
+  grandTotal         Decimal       @default(0) @db.Decimal(14, 2)
+  amountPaid         Decimal       @default(0) @db.Decimal(14, 2)
+  creditedTotal      Decimal       @default(0) @db.Decimal(14, 2)
+  balance            Decimal       @default(0) @db.Decimal(14, 2)
+  notes              String?
+  internalNotes      String?
+  approvalRequired   Boolean       @default(false)
+  approvedBy         String?
+  approvedAt         DateTime?
+  issuedBy           String?
+  issuedAt           DateTime?
+  voidedBy           String?
+  voidedAt           DateTime?
+  voidReason         String?
+  journalEntryId     String?       @unique
+  createdBy          String?
+  updatedBy          String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  lines              CustomerInvoiceLine[]
+  tenant             Tenant        @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, invoiceNumber])
+  @@unique([tenantId, quotationId])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, dueDate])
+}
+
+model CustomerInvoiceLine {
+  id                 String          @id @default(cuid())
+  tenantId           String
+  invoiceId          String
+  lineType           InvoiceLineType
+  description        String
+  quantity           Decimal         @default(1) @db.Decimal(12, 3)
+  unitPrice          Decimal         @default(0) @db.Decimal(14, 2)
+  lineTotal          Decimal         @default(0) @db.Decimal(14, 2)
+  taxRate            Decimal?        @db.Decimal(5, 2)
+  taxAmount          Decimal         @default(0) @db.Decimal(14, 2)
+  discountAmount     Decimal         @default(0) @db.Decimal(14, 2)
+  isInformational    Boolean         @default(false)
+  sortOrder          Int             @default(0)
+  inspectionFeeId    String?
+  tenant             Tenant          @relation(fields: [tenantId], references: [id])
+  invoice            CustomerInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  @@index([tenantId, invoiceId])
+}
+
+model CustomerReceipt {
+  id               String        @id @default(cuid())
+  tenantId         String
+  receiptNumber    String
+  status           ReceiptStatus @default(DRAFT)
+  customerId       String
+  collectedBy      CollectorType
+  method           FundMethod
+  cashBankAccountId String?
+  technicianId     String?
+  amount           Decimal       @db.Decimal(14, 2)
+  currency         String        @default("EGP")
+  exchangeRate     Decimal       @db.Decimal(18, 8)
+  receiptDate      DateTime?
+  reference        String?
+  notes            String?
+  allocatedAmount  Decimal       @default(0) @db.Decimal(14, 2)
+  advanceAmount    Decimal       @default(0) @db.Decimal(14, 2)
+  manualAllocation Boolean       @default(false)
+  journalEntryId   String?       @unique
+  postedBy         String?
+  postedAt         DateTime?
+  reversedBy       String?
+  reversedAt       DateTime?
+  reversalReason   String?
+  reversalEntryId  String?
+  createdBy        String?
+  updatedBy        String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  allocations      ReceiptAllocation[]
+  tenant           Tenant        @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, receiptNumber])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, technicianId, status])
+}
+
+model ReceiptAllocation {
+  id         String          @id @default(cuid())
+  tenantId   String
+  receiptId  String
+  invoiceId  String?
+  advanceId  String?
+  customerId String
+  amount     Decimal         @db.Decimal(14, 2)
+  createdAt  DateTime        @default(now())
+  receipt    CustomerReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  tenant     Tenant          @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, receiptId])
+  @@index([tenantId, invoiceId])
+}
+
+model CustomerAdvance {
+  id             String        @id @default(cuid())
+  tenantId       String
+  customerId     String
+  receiptId      String
+  amount         Decimal       @db.Decimal(14, 2)
+  refundedAmount Decimal       @default(0) @db.Decimal(14, 2)
+  remaining      Decimal       @db.Decimal(14, 2)
+  currency       String        @default("EGP")
+  status         AdvanceStatus @default(OPEN)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  tenant         Tenant        @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, customerId, status])
+}
+
+model Payment {
+  id                String          @id @default(cuid())
+  tenantId          String
+  paymentNumber     String
+  status            PaymentStatus   @default(DRAFT)
+  payeeType         PayeeType
+  supplierId        String?
+  technicianId      String?
+  payeeName         String?
+  amount            Decimal         @db.Decimal(14, 2)
+  currency          String          @default("EGP")
+  exchangeRate      Decimal         @db.Decimal(18, 8)
+  paymentDate       DateTime?
+  method            FundMethod
+  cashBankAccountId String?
+  reference         String?
+  notes             String?
+  approvalRequired  Boolean         @default(false)
+  approvalThreshold Decimal?        @db.Decimal(14, 2)
+  approvalReason    String?
+  requestedBy       String?
+  approvedBy        String?
+  approvedAt        DateTime?
+  rejectedBy        String?
+  rejectedAt        DateTime?
+  rejectionReason   String?
+  postedBy          String?
+  postedAt          DateTime?
+  journalEntryId    String?         @unique
+  reversedBy        String?
+  reversedAt        DateTime?
+  reversalReason    String?
+  reversalEntryId   String?
+  unallocatedAmount Decimal         @default(0) @db.Decimal(14, 2)
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  allocations       PaymentAllocation[]
+  tenant            Tenant          @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, paymentNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+  @@index([tenantId, technicianId])
+}
+
+model PaymentAllocation {
+  id           String   @id @default(cuid())
+  tenantId     String
+  paymentId    String
+  targetType   String
+  targetId     String
+  targetNumber String?
+  amount       Decimal  @db.Decimal(14, 2)
+  createdAt    DateTime @default(now())
+  payment      Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, paymentId])
+  @@index([tenantId, targetType, targetId])
+}
+
+model SupplierBill {
+  id                String            @id @default(cuid())
+  tenantId          String
+  billNumber        String
+  status            SupplierBillStatus @default(DRAFT)
+  supplierId        String
+  supplierReference String?
+  billDate          DateTime
+  dueDate           DateTime
+  currency          String            @default("EGP")
+  exchangeRate      Decimal           @db.Decimal(18, 8)
+  subtotal          Decimal           @default(0) @db.Decimal(14, 2)
+  taxTotal          Decimal           @default(0) @db.Decimal(14, 2)
+  total             Decimal           @default(0) @db.Decimal(14, 2)
+  amountPaid        Decimal           @default(0) @db.Decimal(14, 2)
+  balance           Decimal           @default(0) @db.Decimal(14, 2)
+  approvalRequired  Boolean           @default(false)
+  approvedBy        String?
+  approvedAt        DateTime?
+  postedBy          String?
+  postedAt          DateTime?
+  voidedBy          String?
+  voidedAt          DateTime?
+  voidReason        String?
+  journalEntryId    String?           @unique
+  reversalEntryId   String?
+  notes             String?
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  lines             SupplierBillLine[]
+  tenant            Tenant            @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, billNumber])
+  @@unique([tenantId, supplierId, supplierReference])
+  @@index([tenantId, status])
+  @@index([tenantId, dueDate])
+}
+
+model SupplierBillLine {
+  id                 String       @id @default(cuid())
+  tenantId           String
+  billId             String
+  lineType           BillLineType
+  expenseAccountCode String
+  serviceCategoryId  String?
+  description        String
+  amount             Decimal      @db.Decimal(14, 2)
+  taxRate            Decimal      @default(0) @db.Decimal(5, 2)
+  taxAmount          Decimal      @default(0) @db.Decimal(14, 2)
+  lineTotal          Decimal      @default(0) @db.Decimal(14, 2)
+  tenant             Tenant       @relation(fields: [tenantId], references: [id])
+  bill               SupplierBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  @@index([tenantId, billId])
+}
+
+model ExpenseCategory {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  code               String
+  nameEn             String
+  nameAr             String?
+  expenseAccountCode String
+  isSystem           Boolean   @default(false)
+  isActive           Boolean   @default(true)
+  sortOrder          Int       @default(0)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  tenant             Tenant    @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, code])
+}
+
+model Expense {
+  id                String        @id @default(cuid())
+  tenantId          String
+  expenseNumber     String
+  status            ExpenseStatus @default(DRAFT)
+  categoryId        String
+  payeeType         PayeeType
+  supplierId        String?
+  technicianId      String?
+  payeeName         String?
+  amount            Decimal       @db.Decimal(14, 2)
+  taxAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  total             Decimal       @default(0) @db.Decimal(14, 2)
+  currency          String        @default("EGP")
+  exchangeRate      Decimal       @db.Decimal(18, 8)
+  expenseDate       DateTime
+  method            FundMethod
+  cashBankAccountId String?
+  reference         String?
+  description       String?
+  attachmentFileId  String?
+  approvalRequired  Boolean       @default(false)
+  approvalReason    String?
+  approvedBy        String?
+  approvedAt        DateTime?
+  postedBy          String?
+  postedAt          DateTime?
+  journalEntryId    String?       @unique
+  voidedBy          String?
+  voidedAt          DateTime?
+  voidReason        String?
+  reversalEntryId   String?
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  tenant            Tenant        @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, expenseNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, categoryId])
+}
+
+model CreditNote {
+  id               String           @id @default(cuid())
+  tenantId         String
+  creditNoteNumber String
+  status           CreditNoteStatus @default(DRAFT)
+  invoiceId        String
+  reason           String
+  amount           Decimal          @db.Decimal(14, 2)
+  taxAmount        Decimal          @default(0) @db.Decimal(14, 2)
+  total            Decimal          @db.Decimal(14, 2)
+  currency         String           @default("EGP")
+  exchangeRate     Decimal          @db.Decimal(18, 8)
+  creditDate       DateTime?
+  approvalRequired Boolean          @default(false)
+  approvedBy       String?
+  approvedAt       DateTime?
+  postedBy         String?
+  postedAt         DateTime?
+  journalEntryId   String?          @unique
+  reversedBy       String?
+  reversedAt       DateTime?
+  reversalReason   String?
+  reversalEntryId  String?
+  createdBy        String?
+  updatedBy        String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  tenant           Tenant           @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, creditNoteNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, invoiceId])
+}
+
+model Refund {
+  id               String       @id @default(cuid())
+  tenantId         String
+  refundNumber     String
+  status           RefundStatus @default(DRAFT)
+  customerId       String
+  advanceId        String
+  amount           Decimal      @db.Decimal(14, 2)
+  currency         String       @default("EGP")
+  exchangeRate     Decimal      @db.Decimal(18, 8)
+  method           FundMethod
+  cashBankAccountId String?
+  refundDate       DateTime?
+  reason           String?
+  approvalRequired Boolean      @default(false)
+  approvedBy       String?
+  approvedAt       DateTime?
+  postedBy         String?
+  postedAt         DateTime?
+  journalEntryId   String?      @unique
+  reversedBy       String?
+  reversedAt       DateTime?
+  reversalReason   String?
+  reversalEntryId  String?
+  createdBy        String?
+  updatedBy        String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  tenant           Tenant       @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, refundNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, advanceId])
+}
+
+// ============================================================
+// PART 07 - Inventory transactions
+// Goods receipts (GRN), issues (job consumption / internal use /
+// write-off), moving weighted-average valuation per item+warehouse,
+// COGS recognition, and the stock movement ledger.
+// Quantities Decimal(14,3); unit costs Decimal(18,4) on documents,
+// Decimal(18,6) on the ledger/balances; values Decimal(14,2).
+// Like PART 06, documents reference master data by id (no relations).
+// Posted documents are immutable; corrections are reversals.
+// ============================================================
+
+enum StockDocStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  POSTED
+  REVERSED
+}
+
+enum StockIssueType {
+  WORK_ORDER
+  TECHNICIAN
+  INTERNAL_USE
+  WRITE_OFF
+}
+
+enum StockMovementType {
+  RECEIPT
+  ISSUE
+  RECEIPT_REVERSAL
+  ISSUE_REVERSAL
+}
+
+// Goods receipt note (supplier purchase or contributed stock).
+model StockReceipt {
+  id                String          @id @default(cuid())
+  tenantId          String
+  receiptNumber     String
+  status            StockDocStatus  @default(DRAFT)
+  warehouseId       String
+  supplierId        String?
+  supplierReference String?
+  // credited GL account when there is no supplier (contributed / opening stock)
+  creditAccountCode String?
+  receiptDate       DateTime
+  dueDate           DateTime?
+  currency          String          @default("EGP")
+  exchangeRate      Decimal         @default(1) @db.Decimal(18, 8)
+  subtotal          Decimal         @default(0) @db.Decimal(14, 2)
+  taxTotal          Decimal         @default(0) @db.Decimal(14, 2)
+  total             Decimal         @default(0) @db.Decimal(14, 2)
+  amountPaid        Decimal         @default(0) @db.Decimal(14, 2)
+  balance           Decimal         @default(0) @db.Decimal(14, 2)
+  approvalRequired  Boolean         @default(false)
+  approvalThreshold Decimal?        @db.Decimal(14, 2)
+  approvedBy        String?
+  approvedAt        DateTime?
+  postedBy          String?
+  postedAt          DateTime?
+  journalEntryId    String?         @unique
+  reversedBy        String?
+  reversedAt        DateTime?
+  reversalReason    String?
+  reversalEntryId   String?
+  notes             String?
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  lines             StockReceiptLine[]
+  tenant            Tenant          @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, receiptNumber])
+  @@unique([tenantId, supplierId, supplierReference])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+  @@index([tenantId, warehouseId])
+}
+
+model StockReceiptLine {
+  id        String       @id @default(cuid())
+  tenantId  String
+  receiptId String
+  itemId    String
+  quantity  Decimal      @db.Decimal(14, 3)
+  unitCost  Decimal      @db.Decimal(18, 4)
+  amount    Decimal      @default(0) @db.Decimal(14, 2)
+  taxRate   Decimal      @default(0) @db.Decimal(5, 2)
+  taxAmount Decimal      @default(0) @db.Decimal(14, 2)
+  sortOrder Int          @default(0)
+  receipt   StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  tenant    Tenant       @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, receiptId])
+  @@index([tenantId, itemId])
+}
+
+// Stock issue (out of a warehouse): job consumption (WORK_ORDER /
+// TECHNICIAN -> COGS), INTERNAL_USE / WRITE_OFF -> operating expense.
+model StockIssue {
+  id                 String          @id @default(cuid())
+  tenantId           String
+  issueNumber        String
+  status             StockDocStatus  @default(DRAFT)
+  warehouseId        String
+  issueType          StockIssueType
+  workOrderId        String?
+  technicianId       String?
+  // INTERNAL_USE override of the default operating-expense account
+  expenseAccountCode String?
+  reason             String?
+  issueDate          DateTime
+  currency           String          @default("EGP")
+  exchangeRate       Decimal         @default(1) @db.Decimal(18, 8)
+  costTotal          Decimal         @default(0) @db.Decimal(14, 2)
+  approvalRequired   Boolean         @default(false)
+  approvalThreshold  Decimal?        @db.Decimal(14, 2)
+  approvedBy         String?
+  approvedAt         DateTime?
+  postedBy           String?
+  postedAt           DateTime?
+  journalEntryId     String?         @unique
+  reversedBy         String?
+  reversedAt         DateTime?
+  reversalReason     String?
+  reversalEntryId    String?
+  notes              String?
+  createdBy          String?
+  updatedBy          String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  lines              StockIssueLine[]
+  tenant             Tenant          @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, issueNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, warehouseId])
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, technicianId])
+}
+
+model StockIssueLine {
+  id         String     @id @default(cuid())
+  tenantId   String
+  issueId    String
+  itemId     String
+  quantity   Decimal    @db.Decimal(14, 3)
+  // moving weighted average cost used at posting time
+  unitCost   Decimal    @default(0) @db.Decimal(18, 6)
+  costAmount Decimal    @default(0) @db.Decimal(14, 2)
+  sortOrder  Int        @default(0)
+  issue      StockIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, issueId])
+  @@index([tenantId, itemId])
+}
+
+// Current on-hand per item and warehouse (moving weighted average).
+model StockBalance {
+  id          String   @id @default(cuid())
+  tenantId    String
+  itemId      String
+  warehouseId String
+  quantity    Decimal  @default(0) @db.Decimal(14, 3)
+  value       Decimal  @default(0) @db.Decimal(14, 2)
+  avgCost     Decimal  @default(0) @db.Decimal(18, 6)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId, itemId, warehouseId])
+  @@index([tenantId, warehouseId])
+}
+
+// Immutable stock movement ledger (one row per posted / reversed line).
+model InventoryMovement {
+  id             String            @id @default(cuid())
+  tenantId       String
+  itemId         String
+  warehouseId    String
+  movementType   StockMovementType
+  documentType   String
+  documentId     String
+  documentNumber String
+  lineId         String
+  // signed: receipts +, issues -
+  quantity       Decimal           @db.Decimal(14, 3)
+  unitCost       Decimal           @db.Decimal(18, 6)
+  value          Decimal           @db.Decimal(14, 2)
+  balanceQty     Decimal           @db.Decimal(14, 3)
+  balanceValue   Decimal           @db.Decimal(14, 2)
+  movementDate   DateTime
+  createdBy      String?
+  createdAt      DateTime          @default(now())
+  tenant         Tenant            @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, itemId, movementDate])
+  @@index([tenantId, warehouseId, movementDate])
+  @@index([tenantId, documentType, documentId])
 }

@@ -61,6 +61,27 @@ const NAV: NavGroup[] = [
     ],
   },
   {
+    title: "Finance",
+    items: [
+      { to: "/finance", label: "Finance Dashboard", permission: "finance_dashboard.view", icon: icon("M3 3h18v18H3zM3 15h18M15 3v12") },
+      { to: "/finance/invoices", label: "Invoices", permission: "invoices.view", icon: icon("M6 2h9l5 5v15H6zM14 2v5h5M9 13h6M9 17h6") },
+      { to: "/finance/receipts", label: "Receipts", permission: "receipts.view", icon: icon("M2 7h20v10H2zM2 11h20M6 15h4") },
+      { to: "/finance/payments", label: "Payments", permission: "payments.view", icon: icon("M12 1v22M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6") },
+      { to: "/finance/supplier-bills", label: "Supplier Bills", permission: "supplier_bills.view", icon: icon("M4 4h16v16H4zM8 9h8M8 13h8M8 17h5") },
+      { to: "/finance/expenses", label: "Expenses", permission: "expenses.view", icon: icon("M14 2H6a2 2 0 00-2 2v16h12V6zM12 11h6M12 15h6M12 19h4") },
+      { to: "/finance/adjustments", label: "Credit Notes & Refunds", permission: "invoices.view", icon: icon("M3 12a9 9 0 1018 0 9 9 0 00-18 0zM8 12h8") },
+      { to: "/finance/reports", label: "Finance Reports", permission: "invoices.view", icon: icon("M3 3v18h18M7 14l3-3 3 2 4-5") },
+    ],
+  },
+  {
+    title: "Inventory",
+    items: [
+      { to: "/inventory/receipts", label: "Goods Receipts", permission: "inventory.transactions.view", icon: icon("M12 3v12M7 10l5 5 5-5M4 21h16") },
+      { to: "/inventory/issues", label: "Stock Issues", permission: "inventory.transactions.view", icon: icon("M12 15V3M7 8l5-5 5 5M4 21h16") },
+      { to: "/inventory/stock", label: "Stock Levels", permission: "inventory.transactions.view", icon: icon("M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10") },
+    ],
+  },
+  {
     title: "Master Data",
     items: [
       { to: "/customers", label: "Customers", permission: "customers.read", icon: icon("M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M9 7a4 4 0 108 0 4 4 0 00-8 0") },

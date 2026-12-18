@@ -52,6 +52,8 @@ import quotationRoutes from "./modules/commercial/quotations.js";
 import commercialReportsRoutes from "./modules/commercial/reports.js";
 // PART 05 - Accounting engine
 import accountingRoutes from "./modules/accounting/routes.js";
+// PART 06 - Finance
+import financeRoutes from "./modules/finance/routes.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, trustProxy: true });
@@ -134,6 +136,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(commercialReportsRoutes, { prefix: "/api/dashboard/commercial" });
   // ---- PART 05: accounting engine ----
   await app.register(accountingRoutes, { prefix: "/api/accounting" });
+  await app.register(financeRoutes, { prefix: "/api/finance" });
 
   // ---- Production: serve the built SPA from the same port ----
   const srcDir = path.dirname(fileURLToPath(import.meta.url));

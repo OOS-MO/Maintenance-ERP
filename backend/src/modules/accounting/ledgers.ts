@@ -46,7 +46,7 @@ export default async function ledgerRoutes(app: FastifyInstance) {
     const openingWhere = {
       tenantId,
       accountId: account.id,
-      entry: { status: "POSTED" as const, deletedAt: null, ...(q.from ? { entryDate: { lt: q.from } } : {}) },
+      entry: { status: { in: ["POSTED", "REVERSED"] } as never, deletedAt: null, ...(q.from ? { entryDate: { lt: q.from } } : {}) },
     };
     const opening = await app.prisma.journalLine.aggregate({ where: openingWhere, _sum: { baseDebit: true, baseCredit: true } });
     let openingNet = new D(opening._sum.baseDebit ?? 0).minus(new D(opening._sum.baseCredit ?? 0));
@@ -55,7 +55,7 @@ export default async function ledgerRoutes(app: FastifyInstance) {
       tenantId,
       accountId: account.id,
       entry: {
-        status: "POSTED" as const,
+        status: { in: ["POSTED", "REVERSED"] } as never,
         deletedAt: null,
         ...(q.from || q.to ? { entryDate: { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lte: q.to } : {}) } } : {}),
       },
@@ -186,7 +186,7 @@ export default async function ledgerRoutes(app: FastifyInstance) {
       const account = await app.prisma.account.findFirst({ where: { tenantId, code } });
       if (!account) continue;
       const rows = await app.prisma.journalLine.aggregate({
-        where: { tenantId, accountId: account.id, entry: { status: "POSTED", deletedAt: null } },
+        where: { tenantId, accountId: account.id, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null } },
         _sum: { baseDebit: true, baseCredit: true },
       });
       const controlBalance = new D(rows._sum.baseDebit ?? 0).minus(new D(rows._sum.baseCredit ?? 0));
@@ -210,7 +210,7 @@ export default async function ledgerRoutes(app: FastifyInstance) {
             tenantId,
             accountId: account.id,
             debit: { gt: 0 },
-            entry: { status: "POSTED", deletedAt: null, sourceType: "TECHNICIAN_REWARD" },
+            entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null, sourceType: "TECHNICIAN_REWARD" },
           },
           _sum: { baseDebit: true },
         });

@@ -9,9 +9,9 @@ Status legend: ✔ delivered and regression-tested · ▶ next · ○ planned (n
 | PART 03 | Operations (requests, inspections, work orders, execution, completion) | ✔ v0.3.0 | |
 | PART 04 | Services Pricing & Quotations (prices, rules, inspection fees, quotations) | ✔ v0.4.0 | 31 test files / 243 tests |
 | PART 05 | **Accounting Engine** (CoA, journals, periods, ledgers, clearing, reports) | ✔ v0.5.0 | 36 files / 316 tests; policy Q4 PENDING_POLICY |
-| PART 06 | Finance Documents (customer invoices, receipts, payments, supplier bills, expenses) | ▶ next | plugs into the PART 05 posting engine; resolves Q4 impact when the owner answers |
-| PART 07 | Inventory Transactions (receipts, issues, valuation, COGS) | ○ | registered posting-rule placeholders exist |
-| PART 08+ | Contracts, warranty, communications integrations, AI Engine & MCP, BI | ○ | |
+| PART 06 | Finance Documents (customer invoices, receipts, payments, supplier bills, expenses) | ✔ v0.6.0 | 40 files / 361 tests; posting rules INVOICE ... EXPENSE |
+| PART 07 | Inventory Transactions (receipts, issues, valuation, COGS) | ✔ v0.7.0 | 42 files / 383 tests; moving weighted average; INVENTORY_RECEIPT / COGS / ISSUE ACTIVE |
+| PART 08+ | Contracts, warranty, communications integrations, AI Engine & MCP, BI | ▶ next | |
 
 **Open policy items waiting for the owner:**
 

@@ -211,7 +211,7 @@ export default async function accountingAdminRoutes(app: FastifyInstance) {
     let totalCredit = new D(0);
     for (const a of accounts) {
       const rows = await app.prisma.journalLine.aggregate({
-        where: { tenantId, accountId: a.id, entry: { status: "POSTED", deletedAt: null } },
+        where: { tenantId, accountId: a.id, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null } },
         _sum: { baseDebit: true, baseCredit: true },
       });
       totalDebit = totalDebit.plus(new D(rows._sum.baseDebit ?? 0));
@@ -232,7 +232,7 @@ export default async function accountingAdminRoutes(app: FastifyInstance) {
     const cashBalances: { code: string; nameEn: string; balance: string }[] = [];
     for (const a of cashAccounts) {
       const rows = await app.prisma.journalLine.aggregate({
-        where: { tenantId, accountId: a.id, entry: { status: "POSTED", deletedAt: null } },
+        where: { tenantId, accountId: a.id, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null } },
         _sum: { baseDebit: true, baseCredit: true },
       });
       cashBalances.push({ code: a.code, nameEn: a.nameEn, balance: new D(rows._sum.baseDebit ?? 0).minus(new D(rows._sum.baseCredit ?? 0)).toString() });
@@ -243,7 +243,7 @@ export default async function accountingAdminRoutes(app: FastifyInstance) {
     let clearingBalance: string | null = null;
     if (clearing) {
       const rows = await app.prisma.journalLine.aggregate({
-        where: { tenantId, accountId: clearing.id, entry: { status: "POSTED", deletedAt: null } },
+        where: { tenantId, accountId: clearing.id, entry: { status: { in: ["POSTED", "REVERSED"] }, deletedAt: null } },
         _sum: { baseDebit: true, baseCredit: true },
       });
       clearingBalance = new D(rows._sum.baseDebit ?? 0).minus(new D(rows._sum.baseCredit ?? 0)).toString();

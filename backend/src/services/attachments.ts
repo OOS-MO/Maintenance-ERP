@@ -28,7 +28,15 @@ export const ATTACHABLE: Record<
       // PART 04 - commercial entities
       | "quotation"
       | "inspectionFee"
-      | "service";
+      | "service"
+      // PART 06 - finance entities
+      | "customerInvoice"
+      | "customerReceipt"
+      | "payment"
+      | "supplierBill"
+      | "expense"
+      | "creditNote"
+      | "refund";
     readPermission: string;
     writePermission: string;
     auditModule: string;
@@ -49,6 +57,14 @@ export const ATTACHABLE: Record<
   QUOTATION_DECISION: { model: "quotation", readPermission: "quotations.view", writePermission: "quotations.customer_decision.record", auditModule: "quotations", auditEntityType: "QuotationDecision" },
   INSPECTION_FEE: { model: "inspectionFee", readPermission: "inspection_fees.view", writePermission: "inspection_fees.record_collection", auditModule: "inspection_fees", auditEntityType: "InspectionFee" },
   PRICE_LIST: { model: "service", readPermission: "pricing.view", writePermission: "pricing.manage", auditModule: "pricing", auditEntityType: "ServicePriceList" },
+  // PART 06 - finance entities (attach while DRAFT/OPEN only, enforced by the finance modules)
+  INVOICE: { model: "customerInvoice", readPermission: "invoices.view", writePermission: "invoices.update", auditModule: "finance", auditEntityType: "CustomerInvoice" },
+  RECEIPT: { model: "customerReceipt", readPermission: "receipts.view", writePermission: "receipts.create", auditModule: "finance", auditEntityType: "CustomerReceipt" },
+  PAYMENT: { model: "payment", readPermission: "payments.view", writePermission: "payments.create", auditModule: "finance", auditEntityType: "Payment" },
+  SUPPLIER_BILL: { model: "supplierBill", readPermission: "supplier_bills.view", writePermission: "supplier_bills.update", auditModule: "finance", auditEntityType: "SupplierBill" },
+  EXPENSE: { model: "expense", readPermission: "expenses.view", writePermission: "expenses.update", auditModule: "finance", auditEntityType: "Expense" },
+  CREDIT_NOTE: { model: "creditNote", readPermission: "credit_notes.create", writePermission: "credit_notes.create", auditModule: "finance", auditEntityType: "CreditNote" },
+  REFUND: { model: "refund", readPermission: "refunds.create", writePermission: "refunds.create", auditModule: "finance", auditEntityType: "Refund" },
 };
 
 export type AttachableKey = keyof typeof ATTACHABLE;

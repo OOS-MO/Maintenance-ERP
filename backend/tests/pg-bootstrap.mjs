@@ -1,6 +1,6 @@
 // Detached test-database bootstrap. Started (detached) by the vitest
 // global setup; owns an isolated embedded PostgreSQL for the test run
-// on port 54330 and stops it on SIGTERM.
+// on port 54330 (override with PG_TEST_PORT) and stops it on SIGTERM.
 // Kept as plain .mjs on purpose: it runs under plain node, detached,
 // with its output going to .pgtest/bootstrap.log (NEVER to the test
 // runner's stdio - see TEST_REPORT.md for the vitest quirk).
@@ -9,9 +9,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const DATA_DIR = path.join(ROOT, ".pgtest", "pg");
-const LOG = path.join(ROOT, ".pgtest", "bootstrap.log");
-const PORT = 54330;
+const BASE_DIR = path.join(ROOT, ".pgtest");
+let DATA_DIR = path.join(BASE_DIR, "pg");
+const LOG = path.join(BASE_DIR, "bootstrap.log");
+const PORT = Number(process.env.PG_TEST_PORT ?? 54330);
 const DB = "oos_erp_test";
 
 const log = (msg) => {
@@ -42,7 +43,16 @@ async function main() {
   if (await portOpen(PORT)) {
     log("port already open - reusing existing instance");
   } else {
-    rmSync(path.join(ROOT, ".pgtest"), { recursive: true, force: true });
+    // Windows: a killed instance can leave the old data dir locked by a
+    // zombie process. Try a clean slate; if it cannot be removed, fall
+    // back to a fresh, uniquely named data dir.
+    try {
+      rmSync(BASE_DIR, { recursive: true, force: true });
+    } catch {
+      DATA_DIR = path.join(BASE_DIR, `pg-${Date.now()}`);
+      log(`old data dir locked - using ${DATA_DIR}`);
+    }
+    mkdirSync(BASE_DIR, { recursive: true });
     mkdirSync(DATA_DIR, { recursive: true });
 
     const { default: EmbeddedPostgres } = await import("embedded-postgres");
