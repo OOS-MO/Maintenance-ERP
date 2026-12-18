@@ -45,6 +45,9 @@ import schedulingRoutes from "./modules/operations/scheduling.js";
 import executionRoutes from "./modules/operations/execution.js";
 import checklistRoutes from "./modules/operations/checklists.js";
 import operationsDashboardRoutes from "./modules/operations/dashboard-ops.js";
+// PART 08 - work-order costing (labour CRUD + cost summary + report)
+import labourRoutes from "./modules/operations/labour.js";
+import costingReportRoutes from "./modules/operations/costing-report.js";
 // PART 04 - Services pricing & quotations (commercial layer)
 import pricingRoutes from "./modules/commercial/pricing.js";
 import inspectionFeeRoutes from "./modules/commercial/inspection-fees.js";
@@ -129,6 +132,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(schedulingRoutes, { prefix: "/api/scheduling" });
   await app.register(checklistRoutes, { prefix: "/api/completion-checklists" });
   await app.register(operationsDashboardRoutes, { prefix: "/api/dashboard" });
+  // ---- PART 08: work-order costing ----
+  await app.register(labourRoutes, { prefix: "/api/work-orders" });
+  await app.register(costingReportRoutes, { prefix: "/api/reports" });
   // ---- PART 04: commercial layer ----
   await app.register(pricingRoutes, { prefix: "/api/pricing" });
   await app.register(inspectionFeeRoutes, { prefix: "/api/inspection-fees" });

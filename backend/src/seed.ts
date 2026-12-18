@@ -402,6 +402,12 @@ const DEFAULT_SETTINGS: Record<string, Record<string, unknown>> = {
     lockPolicy: "OVERRIDE_ALLOWED",
     defaultCostCenterType: "SERVICE_CATEGORY",
   },
+  // PART 08 - work-order costing: default labour rate. "0.00" = not
+  // configured - labour entries must then carry an explicit hourlyRate
+  // (HOURLY_RATE_REQUIRED), so hours are never costed at zero silently.
+  labour: {
+    defaultHourlyRate: "0.00",
+  },
 };
 
 // --- Document sequences (operational + financial documents) ----

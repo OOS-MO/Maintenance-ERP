@@ -32,6 +32,7 @@ const NAV: NavGroup[] = [
       { to: "/operations/requests", label: "Service Requests", permission: "service_requests.view", icon: icon("M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M9 13h6M9 17h4") },
       { to: "/operations/inspections", label: "Inspections", permission: "inspections.view", icon: icon("M9 3h6M10 3v3L7 14a4 4 0 008 0l-3-8V3M12 14v0") },
       { to: "/operations/work-orders", label: "Work Orders", permission: "work_orders.view", icon: icon("M9 12h6m-6 4h4M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z") },
+      { to: "/operations/costing", label: "Work-Order Costing", permission: "work_orders.view", icon: icon("M12 1v22M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6") },
       { to: "/operations/scheduling", label: "Scheduling & Dispatch", permission: "scheduling.view", icon: icon("M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z") },
     ],
   },

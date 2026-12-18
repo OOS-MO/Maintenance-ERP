@@ -32,6 +32,39 @@
   valuation = 1400 ledger, services-only bills unchanged, void restores
   stock, insufficient-stock block, template upgrade + customization guard,
   validation errors, RBAC, cross-tenant isolation.
+- **Migration `20261221110000_part08_work_order_costing`** (new table
+  only): `WorkOrderLabour` (tenantId, workOrderId, technicianId, workDate,
+  hours 8,2, hourlyRate 18,4, amount 14,2, notes, createdBy/updatedBy) with
+  tenant/work-order/date/technician indexes.
+- **Work-order labour CRUD** (`modules/operations/labour.ts`):
+  `GET/POST /api/work-orders/:id/labour`,
+  `PATCH/DELETE /api/work-orders/:id/labour/:labourId`
+  (writes `work_orders.update`, reads `work_orders.view`).
+  `amount = round(hours x hourlyRate, 2)`; hourly rate defaults to the new
+  **`labour.defaultHourlyRate` setting** (settings module `labour`, seeded
+  `0.00` = not configured, entry then rejected with `HOURLY_RATE_REQUIRED`);
+  technician must be ACTIVE; no accounting posting. Full audit trail
+  (`WO_LABOUR_*`).
+- **Work-order costing (read-only)**:
+  `GET /api/work-orders/:id/cost` and
+  `GET /api/reports/work-order-costing?from&to&page&limit&format=json|csv`
+  (both `work_orders.view`). Per work order: `partsCost` (posted,
+  non-reversed stock issues linked via `StockIssue.workOrderId`),
+  `labourCost`, `totalCost`, `revenue` (issued invoice lines linked via
+  `CustomerInvoice.workOrderId`, informational lines excluded, null when no
+  issued invoice exists) and `margin` (null while revenue is null). Report
+  rows are period-filtered by the underlying activity dates (labour
+  `workDate`, issue `issueDate`, invoice `issueDate`) with grand totals and
+  a CSV export.
+- **Frontend**: "Costing" tab on the work-order detail page (labour table
+  with add/edit/delete, totals cards, posted-issue breakdown) and a
+  Work-Order Costing report page (`/operations/costing`, sidebar Operations
+  group) with date range, totals and CSV export.
+- **Tests** (`tests/work-order-costing.test.ts`): labour CRUD + validation
+  (rate defaulting, inactive technician, cancelled work order, cross-WO
+  entry patch 404), parts cost counts POSTED issues only and drops on
+  reversal, revenue/margin with draft vs issued invoices, report range
+  filters + totals + CSV + INVALID_RANGE, RBAC, cross-tenant isolation.
 
 ## 0.7.0 - PART 07: Inventory Transactions (Goods Receipts, Stock Issues, Valuation, COGS) (2026-12-18)
 ### Added

@@ -9,6 +9,7 @@ import { ErrorBanner, Field, Modal, Spinner, SuccessBanner } from "../../compone
 import { PageHeader, fmtDate, fmtDateTime, humanize, useCatalog } from "../../components/master";
 import { AttachmentPanel, Detail, OpsChip, PriorityChip, ReasonDialog, SectionCard, Timeline, useDetail } from "../../components/ops";
 import { CommercialChip, fmtAmount } from "../../components/commercial";
+import { money, useAction } from "../../components/finance";
 
 interface WorkOrderDetail {
   id: string;
@@ -222,6 +223,8 @@ export default function WorkOrderDetailPage() {
   const [showCompletion, setShowCompletion] = useState(false);
   const [showVerify, setShowVerify] = useState(false);
   const [showReject, setShowReject] = useState(false);
+  // PART 08 - costing tab
+  const [tab, setTab] = useState<"overview" | "costing">("overview");
 
   const canUpdate = hasPermission("work_orders.update");
   const canApprove = hasPermission("work_orders.approve");
@@ -293,6 +296,24 @@ export default function WorkOrderDetailPage() {
         </div>
       ) : null}
 
+      {/* PART 08 - detail tabs */}
+      <div className="mb-2 flex gap-1 border-b border-slate-200">
+        {(["overview", "costing"] as const).map((t) => (
+          <button
+            key={t}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
+              tab === t ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+            onClick={() => setTab(t)}
+          >
+            {t === "overview" ? "Overview" : "Costing"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "costing" ? (
+        <WorkOrderCostingTab workOrderId={data.id} technicians={technicians} canUpdate={hasPermission("work_orders.update")} />
+      ) : (
       <div className="grid gap-6 lg:grid-cols-3">
         {/* left column: information + execution + completion */}
         <div className="space-y-6 lg:col-span-2">
@@ -734,6 +755,7 @@ export default function WorkOrderDetailPage() {
           </SectionCard>
         </div>
       </div>
+      )}
 
       {/* ---------------- dialogs ---------------- */}
       {reasonTarget ? (
@@ -1172,5 +1194,285 @@ function CompletionDialog({
         </button>
       </div>
     </form>
+  );
+}
+
+// ============================================================
+// PART 08 - Costing tab: labour entries + parts / labour / total /
+// revenue / margin summary. Read-only totals come from
+// GET /api/work-orders/:id/cost; writes go through the labour CRUD
+// endpoints (permission work_orders.update).
+// ============================================================
+interface LabourEntryRow {
+  id: string;
+  technicianId: string;
+  workDate: string;
+  hours: string;
+  hourlyRate: string;
+  amount: string;
+  notes: string | null;
+  technician: { id: string; code: string; fullName: string } | null;
+}
+
+interface CostSummary {
+  workOrder: { id: string; workOrderNumber: string; status: string };
+  partsCost: string;
+  labourCost: string;
+  totalCost: string;
+  revenue: string | null;
+  margin: string | null;
+  partsIssues: { id: string; issueNumber: string; issueDate: string; costTotal: string }[];
+  invoices: { invoiceId: string; invoiceNumber: string; lineTotal: string }[];
+}
+
+const isoToday = () => new Date().toISOString().slice(0, 10);
+
+function WorkOrderCostingTab({
+  workOrderId,
+  technicians,
+  canUpdate,
+}: {
+  workOrderId: string;
+  technicians: { id: string; code: string; fullName: string; status: string }[];
+  canUpdate: boolean;
+}) {
+  const labour = useDetail<{ items: LabourEntryRow[]; total: number }>(`/api/work-orders/${workOrderId}/labour`);
+  const cost = useDetail<CostSummary>(`/api/work-orders/${workOrderId}/cost`);
+  const { busy, error, run } = useAction();
+  const [form, setForm] = useState({ technicianId: "", date: isoToday(), hours: "", hourlyRate: "", notes: "" });
+  const [edit, setEdit] = useState<LabourEntryRow | null>(null);
+
+  const reloadAll = () => {
+    labour.reload();
+    cost.reload();
+  };
+
+  const create = () =>
+    run(async () => {
+      await api(`/api/work-orders/${workOrderId}/labour`, {
+        method: "POST",
+        body: JSON.stringify({
+          technicianId: form.technicianId,
+          date: form.date,
+          hours: form.hours,
+          ...(form.hourlyRate ? { hourlyRate: form.hourlyRate } : {}),
+          ...(form.notes ? { notes: form.notes } : {}),
+        }),
+      });
+      setForm({ technicianId: form.technicianId, date: form.date, hours: "", hourlyRate: form.hourlyRate, notes: "" });
+      reloadAll();
+    });
+
+  const saveEdit = () =>
+    run(async () => {
+      if (!edit) return;
+      await api(`/api/work-orders/${workOrderId}/labour/${edit.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          technicianId: edit.technicianId,
+          date: edit.workDate.slice(0, 10),
+          hours: edit.hours,
+          hourlyRate: edit.hourlyRate,
+          ...(edit.notes !== null ? { notes: edit.notes } : {}),
+        }),
+      });
+      setEdit(null);
+      reloadAll();
+    });
+
+  const remove = (id: string) =>
+    run(async () => {
+      await api(`/api/work-orders/${workOrderId}/labour/${id}`, { method: "DELETE" });
+      reloadAll();
+    });
+
+  const c = cost.data;
+  const entries = labour.data?.items ?? [];
+
+  return (
+    <div className="space-y-6">
+      <ErrorBanner error={labour.error ?? cost.error ?? error} />
+
+      {/* totals */}
+      {c ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            { label: "Parts cost", value: c.partsCost, hint: `${c.partsIssues.length} posted stock issue(s)` },
+            { label: "Labour cost", value: c.labourCost, hint: `${entries.length} labour entr${entries.length === 1 ? "y" : "ies"}` },
+            { label: "Total cost", value: c.totalCost, hint: "parts + labour" },
+            { label: "Revenue", value: c.revenue ?? "-", hint: c.revenue ? "issued invoice lines (net)" : "no issued invoice linked" },
+            { label: "Margin", value: c.margin ?? "-", hint: c.revenue === null ? "needs revenue" : c.margin && Number(c.margin) < 0 ? "loss" : "revenue - total cost" },
+          ].map((card) => (
+            <div key={card.label} className="card p-4">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{card.label}</div>
+              <div className={`mt-1 text-lg font-semibold ${card.label === "Margin" && c.margin !== null && Number(c.margin) < 0 ? "text-red-700" : "text-slate-800"}`}>
+                {money(card.value)} EGP
+              </div>
+              <div className="mt-1 text-xs text-slate-400">{card.hint}</div>
+            </div>
+          ))}
+        </div>
+      ) : !cost.error ? (
+        <Spinner label="Loading costing…" />
+      ) : null}
+
+      {/* parts breakdown */}
+      {c && c.partsIssues.length > 0 ? (
+        <SectionCard title="Posted stock issues (parts)" subtitle="Cost of the non-reversed issues linked to this work order">
+          <table className="min-w-full text-sm">
+            <thead>
+              <tr>
+                <th className="table-th">Issue</th>
+                <th className="table-th">Date</th>
+                <th className="table-th text-right">Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.partsIssues.map((i) => (
+                <tr key={i.id}>
+                  <td className="table-td font-mono text-xs">{i.issueNumber}</td>
+                  <td className="table-td">{fmtDate(i.issueDate)}</td>
+                  <td className="table-td text-right">{money(i.costTotal)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </SectionCard>
+      ) : null}
+
+      {/* labour entries */}
+      <SectionCard
+        title="Labour entries"
+        subtitle="Hours x hourly rate, rounded to 2 decimals. No accounting posting - costing input only."
+      >
+        {entries.length === 0 ? (
+          <p className="text-sm text-slate-400">No labour recorded yet.</p>
+        ) : (
+          <table className="min-w-full text-sm">
+            <thead>
+              <tr>
+                <th className="table-th">Date</th>
+                <th className="table-th">Technician</th>
+                <th className="table-th text-right">Hours</th>
+                <th className="table-th text-right">Rate</th>
+                <th className="table-th text-right">Amount</th>
+                <th className="table-th">Notes</th>
+                {canUpdate ? <th className="table-th"></th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((l) => (
+                <tr key={l.id}>
+                  <td className="table-td">{fmtDate(l.workDate)}</td>
+                  <td className="table-td">{l.technician ? `${l.technician.fullName} (${l.technician.code})` : l.technicianId}</td>
+                  <td className="table-td text-right">{l.hours}</td>
+                  <td className="table-td text-right">{l.hourlyRate}</td>
+                  <td className="table-td text-right font-medium">{money(l.amount)}</td>
+                  <td className="table-td max-w-48 truncate text-xs text-slate-500">{l.notes ?? "-"}</td>
+                  {canUpdate ? (
+                    <td className="table-td">
+                      <div className="flex gap-1">
+                        <button className="btn-secondary !px-2 !py-1 text-xs" disabled={busy} onClick={() => setEdit(l)}>
+                          Edit
+                        </button>
+                        <button className="btn-danger !px-2 !py-1 text-xs" disabled={busy} onClick={() => remove(l.id)}>
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {canUpdate ? (
+          <form
+            className="mt-4 grid gap-2 rounded border border-slate-100 p-3 sm:grid-cols-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              create();
+            }}
+          >
+            <div className="sm:col-span-2">
+              <label className="label">Technician</label>
+              <select className="input" value={form.technicianId} onChange={(e) => setForm({ ...form, technicianId: e.target.value })}>
+                <option value="">Select technician...</option>
+                {technicians
+                  .filter((t) => t.status === "ACTIVE")
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.fullName} ({t.code})
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label className="label">Date</label>
+              <input className="input" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Hours</label>
+              <input className="input" inputMode="decimal" placeholder="e.g. 2.5" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Hourly rate</label>
+              <input className="input" inputMode="decimal" placeholder="default from settings" value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: e.target.value })} />
+            </div>
+            <div className="flex items-end">
+              <button type="submit" className="btn-primary !py-2 text-xs" disabled={busy || !form.technicianId || Number(form.hours) <= 0}>
+                {busy ? "Saving..." : "+ Add labour"}
+              </button>
+            </div>
+            <div className="sm:col-span-6">
+              <label className="label">Notes (optional)</label>
+              <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            </div>
+          </form>
+        ) : null}
+      </SectionCard>
+
+      {/* edit dialog */}
+      {edit ? (
+        <Modal title="Edit labour entry" onClose={() => setEdit(null)}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Date">
+              <input className="input" type="date" value={edit.workDate.slice(0, 10)} onChange={(e) => setEdit({ ...edit, workDate: e.target.value })} />
+            </Field>
+            <Field label="Technician">
+              <select className="input" value={edit.technicianId} onChange={(e) => setEdit({ ...edit, technicianId: e.target.value })}>
+                <option value="">Select technician...</option>
+                {technicians
+                  .filter((t) => t.status === "ACTIVE")
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.fullName} ({t.code})
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="Hours">
+              <input className="input" inputMode="decimal" value={edit.hours} onChange={(e) => setEdit({ ...edit, hours: e.target.value })} />
+            </Field>
+            <Field label="Hourly rate">
+              <input className="input" inputMode="decimal" value={edit.hourlyRate} onChange={(e) => setEdit({ ...edit, hourlyRate: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Notes">
+            <input className="input" value={edit.notes ?? ""} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />
+          </Field>
+          <ErrorBanner error={error} />
+          <div className="mt-4 flex justify-end gap-2">
+            <button className="btn-secondary" onClick={() => setEdit(null)} disabled={busy}>
+              Cancel
+            </button>
+            <button className="btn-primary" disabled={busy || Number(edit.hours) <= 0 || !edit.technicianId} onClick={saveEdit}>
+              {busy ? "Saving..." : "Save changes"}
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
   );
 }

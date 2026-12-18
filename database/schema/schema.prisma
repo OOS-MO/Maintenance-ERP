@@ -115,6 +115,8 @@ model Tenant {
   stockIssueLines    StockIssueLine[]
   stockBalances      StockBalance[]
   inventoryMovements InventoryMovement[]
+  // PART 08 - work-order costing
+  workOrderLabour    WorkOrderLabour[]
 
 }
 
@@ -2962,6 +2964,37 @@ model Refund {
   @@unique([tenantId, refundNumber])
   @@index([tenantId, status])
   @@index([tenantId, advanceId])
+}
+
+// ============================================================
+// PART 08 - Work-order costing
+// Labour entries per work order (technician, date, hours, hourly
+// rate, computed amount). Costing input only - no accounting posting
+// happens in PART 08 (no payroll accrual); the costing report is
+// read-only and derives parts cost from posted stock issues and
+// revenue from issued invoice lines.
+// Like the other modules, rows reference master data by id (no FK).
+// ============================================================
+
+model WorkOrderLabour {
+  id           String   @id @default(cuid())
+  tenantId     String
+  workOrderId  String
+  technicianId String
+  workDate     DateTime
+  hours        Decimal  @db.Decimal(8, 2)
+  hourlyRate   Decimal  @db.Decimal(18, 4)
+  amount       Decimal  @db.Decimal(14, 2)
+  notes        String?
+  createdBy    String?
+  updatedBy    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, workOrderId])
+  @@index([tenantId, workDate])
+  @@index([tenantId, technicianId])
 }
 
 // ============================================================

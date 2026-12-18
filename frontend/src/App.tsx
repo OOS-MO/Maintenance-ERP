@@ -34,6 +34,7 @@ import RequestDetailPage from "./pages/ops/RequestDetailPage";
 import InspectionsPage from "./pages/ops/InspectionsPage";
 import WorkOrdersPage from "./pages/ops/WorkOrdersPage";
 import WorkOrderDetailPage from "./pages/ops/WorkOrderDetailPage";
+import WorkOrderCostingReportPage from "./pages/ops/WorkOrderCostingReportPage";
 import SchedulingPage from "./pages/ops/SchedulingPage";
 import OpsDashboardPage from "./pages/ops/OpsDashboardPage";
 // PART 04 - Commercial
@@ -128,6 +129,7 @@ export default function App() {
       <Route path="/operations/inspections" element={<RequireAuth permission="inspections.view"><InspectionsPage /></RequireAuth>} />
       <Route path="/operations/work-orders" element={<RequireAuth permission="work_orders.view"><WorkOrdersPage /></RequireAuth>} />
       <Route path="/operations/work-orders/:id" element={<RequireAuth permission="work_orders.view"><WorkOrderDetailPage /></RequireAuth>} />
+      <Route path="/operations/costing" element={<RequireAuth permission="work_orders.view"><WorkOrderCostingReportPage /></RequireAuth>} />
       <Route path="/operations/scheduling" element={<RequireAuth permission="scheduling.view"><SchedulingPage /></RequireAuth>} />
       {/* PART 04 - Commercial */}
       <Route path="/commercial/dashboard" element={<RequireAuth permission="commercial_dashboard.view"><CommercialDashboardPage /></RequireAuth>} />

@@ -232,6 +232,28 @@ export async function getInventorySettings(app: FastifyInstance, tenantId: strin
   return parsed.data;
 }
 
+// ---------- PART 08 - work-order costing settings module ----------
+// Default hourly labour rate used when a labour entry omits one. The
+// seeded default is "0" = NOT configured: the API then requires the
+// caller to enter a rate explicitly (HOURLY_RATE_REQUIRED), so labour
+// cost can never be recorded silently at zero.
+export const labourSettingsSchema = z.object({
+  defaultHourlyRate: moneyString,
+});
+export type LabourSettings = z.infer<typeof labourSettingsSchema>;
+export const DEFAULT_LABOUR_SETTINGS: LabourSettings = {
+  defaultHourlyRate: "0.00",
+};
+export async function getLabourSettings(app: FastifyInstance, tenantId: string): Promise<LabourSettings> {
+  const raw = await getModuleSettings(app, tenantId, "labour");
+  if (Object.keys(raw).length === 0) return DEFAULT_LABOUR_SETTINGS; // documented fallback (isolated tenants)
+  const parsed = labourSettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(500, "SETTINGS_MISCONFIGURED", "Labour settings are invalid - re-run the seed or fix Settings > Labour");
+  }
+  return parsed.data;
+}
+
 export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   company: companySchema as unknown as z.ZodType<Record<string, unknown>>,
   branding: brandingSchema as unknown as z.ZodType<Record<string, unknown>>,
@@ -248,6 +270,8 @@ export const moduleSchemas: Record<string, z.ZodType<Record<string, unknown>>> =
   finance: financeSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
   // PART 07 - inventory transactions
   inventory: inventorySettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
+  // PART 08 - work-order costing (labour)
+  labour: labourSettingsSchema as unknown as z.ZodType<Record<string, unknown>>,
 };
 
 export type AuthSettings = z.infer<typeof authSettingsSchema>;
