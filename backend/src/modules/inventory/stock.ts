@@ -59,7 +59,8 @@ export interface MoveInput {
   /** signed value (receipt +, issue -) */
   value: Decimal;
   movementType: "RECEIPT" | "ISSUE" | "RECEIPT_REVERSAL" | "ISSUE_REVERSAL";
-  documentType: "STOCK_RECEIPT" | "STOCK_ISSUE";
+  // PART 08: SUPPLIER_BILL = PARTS bill lines capitalised into stock
+  documentType: "STOCK_RECEIPT" | "STOCK_ISSUE" | "SUPPLIER_BILL";
   documentId: string;
   documentNumber: string;
   lineId: string;

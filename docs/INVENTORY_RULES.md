@@ -8,11 +8,21 @@ All inventory documents post through the PART 05 accounting engine (`postFinance
 |---|---|---|
 | Goods receipt (GRN, supplier) | DRAFT -> (PENDING_APPROVAL -> APPROVED when approval applies) -> POSTED -> REVERSED | `INVENTORY_RECEIPT`: Dr Inventory 1400 (subtotal) / Dr Input VAT 1300 / Cr Accounts Payable 2110 |
 | Goods receipt (contributed / opening stock, no supplier) | same | `INVENTORY_RECEIPT`: Dr 1400 / Cr opening account (setting `openingCreditAccount`, default 3100) |
+| Supplier-bill PARTS line (PART 08) | follows the bill: DRAFT -> (PENDING_APPROVAL) -> APPROVED -> POSTED -> REVERSED (void) | `SUPPLIER_BILL`: Dr Inventory 1400 (PARTS subtotal) + Dr expense accounts (other lines) + Dr Input VAT 1300 / Cr Accounts Payable 2110 |
 | Stock issue - job consumption (WORK_ORDER / TECHNICIAN) | DRAFT -> (PENDING_APPROVAL -> APPROVED) -> POSTED -> REVERSED | `INVENTORY_COGS`: Dr COGS - Parts 5100 / Cr 1400 |
 | Stock issue - INTERNAL_USE / WRITE_OFF | same | `INVENTORY_ISSUE`: Dr operating expense (5390 by default, or `expenseAccountCode`) / Cr 1400 |
 | Issue reversal (goods return) | POSTED -> REVERSED | mirror of the original at the **issued** cost |
 
 A draft can be posted directly when approval is not required. Posted documents are immutable; corrections are reversals. Idempotency keys: `STOCK_RECEIPT:StockReceipt:<id>:POST`, `STOCK_ISSUE:StockIssue:<id>:POST`. Every posting also records an `AccountingEvent` (`INVENTORY_RECEIPT`, `INVENTORY_COGS`, `INVENTORY_ISSUE`).
+
+## 1b. Supplier-bill PARTS lines (PART 08)
+
+Supplier-bill lines of type `PARTS` capitalise the parts into stock (they no longer debit the 5390 expense account):
+
+- The line carries `itemId`, `warehouseId` (per line, required for PARTS) and `quantity` (`PARTS_LINE_REQUIRES_STOCK_DATA` when missing). Validation: `quantity > 0`, warehouse ACTIVE (`WAREHOUSE_INACTIVE`), item ACTIVE (`ITEM_INACTIVE`), derived `unitCost = amount / quantity` (4 dp) must be positive - zero-value lines are rejected.
+- On posting, `moveStock` moves the quantity in at the **line subtotal as value** (movement type `RECEIPT`, document type `SUPPLIER_BILL`), so the weighted average is updated exactly like a goods receipt and the valuation report still equals the 1400 ledger. Per item+warehouse locks are taken via `lockStock`, same as receipts.
+- Voiding a posted bill returns the stock (`RECEIPT_REVERSAL`) and mirrors the journal; blocked with 409 `INSUFFICIENT_STOCK_TO_REVERSE` when the quantity is no longer on hand (reverse the issues first) and with `BILL_HAS_PAYMENTS` when the bill was paid - same rules as goods-receipt reversals.
+- The `SUPPLIER_BILL` posting-rule template (seeded in `finance-seed.ts`) carries a `DEBIT INVENTORY 1400` role line, equivalent to the INVENTORY role of `INVENTORY_RECEIPT`. Tenants whose template still matches the old PART 06 default are upgraded by the seed; posting against a customized template without that line fails with `POSTING_RULE_INVALID`.
 
 ## 2. Valuation - moving weighted average
 
@@ -72,6 +82,5 @@ Sequences `GOODS_RECEIPT` (prefix GRN) and `STOCK_ISSUE` (prefix ISS), yearly, 5
 
 - Only moving weighted average; FIFO and specific identification are not implemented.
 - No stock transfers between warehouses, stock counts / adjustments or back-dated re-costing; corrections go through issue + receipt reversals.
-- Supplier-bill lines of type PARTS still post to the expense account (5390) - buy spare parts through goods receipts to capitalise them into inventory.
-- Reversal of a receipt requires the received quantity to still be on hand; a receipt cannot be reversed once any of its stock was issued (reverse the issues first).
+- Reversal of a receipt requires the received quantity to still be on hand; a receipt cannot be reversed once any of its stock was issued (reverse the issues first). The same applies to supplier-bill PARTS lines: void the bill only before the parts were consumed.
 - Currency: documents default to EGP; the exchange rate is resolved by the PART 05 rate table (`rateFor`) like all other finance postings.

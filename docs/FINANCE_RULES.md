@@ -10,7 +10,7 @@ All finance documents post through the PART 05 accounting engine (`postFinance`)
 | Customer receipt | DRAFT -> POSTED -> REVERSED | `CUSTOMER_RECEIPT` (company-collected) or `CUSTOMER_RECEIPT_TECHNICIAN` (technician cash): Dr Cash 1101 / Bank 1110 or Clearing 1150 / Cr AR, Cr Customer advances 2300 |
 | Credit note | DRAFT -> PENDING_APPROVAL -> APPROVED -> POSTED -> REVERSED | `CREDIT_NOTE`: Dr Revenue, Dr Output VAT / Cr AR |
 | Refund | DRAFT -> PENDING_APPROVAL -> APPROVED -> POSTED -> REVERSED | `REFUND`: Dr Customer advances / Cr Cash or Bank |
-| Supplier bill | DRAFT -> (PENDING_APPROVAL) -> APPROVED -> POSTED -> REVERSED (void) | `SUPPLIER_BILL`: Dr expense accounts, Dr Input VAT / Cr AP 2110 |
+| Supplier bill | DRAFT -> (PENDING_APPROVAL) -> APPROVED -> POSTED -> REVERSED (void) | `SUPPLIER_BILL`: Dr Inventory 1400 (PARTS lines) + Dr expense accounts (other lines) + Dr Input VAT / Cr AP 2110 |
 | Payment | APPROVED (or PENDING_APPROVAL above threshold) -> POSTED -> REVERSED | `PAYMENT`: Dr AP / technician payable / expense / Cr Cash or Bank |
 | Expense | DRAFT -> (PENDING_APPROVAL) -> APPROVED -> POSTED -> REVERSED / VOID | `EXPENSE`: Dr expense category account, Dr Input VAT / Cr Cash or Bank |
 
@@ -37,6 +37,15 @@ Posted documents are immutable. Corrections are new documents (credit note, refu
 ## 5. Attachments
 
 Supplier bills and expenses require an uploaded proof file before posting when the setting `supplierBills.requireAttachment` / `expenses.requireAttachment` is on (both default on). Files are stored through the PART 04 file service; downloads always go through the authenticated `/api/files/:id/content` endpoint.
+
+## 5b. Supplier-bill PARTS lines (PART 08)
+
+Since PART 08, supplier-bill lines of type `PARTS` are **capitalised into inventory** instead of hitting an expense account:
+
+- A PARTS line carries `itemId`, `warehouseId` and `quantity` (all required; `warehouseId` is chosen per line, the warehouse must be ACTIVE and the item must not be inactive). The unit cost is derived: `unitCost = round(amount / quantity, 4dp)` and must be positive - zero-value lines are rejected (`INVALID_AMOUNT`).
+- Posting: Dr Inventory 1400 with the **subtotal** of all PARTS lines (not the tax), one expense line per distinct account code for SERVICES / EXPENSE / OTHER lines, Dr Input VAT 1300 with the bill tax, Cr AP 2110 with the total. The stock is moved in through `inventory/stock.ts moveStock` (movement type `RECEIPT`, document type `SUPPLIER_BILL`, per item+warehouse advisory lock), so the valuation report and the 1400 ledger stay in balance.
+- The seeded `SUPPLIER_BILL` posting-rule template gained the `DEBIT INVENTORY 1400` role line (same role as `INVENTORY_RECEIPT`). The seed upgrades only tenants whose template still matches the PART 06 default; owner-customized templates are never overwritten - a customized rule without the INVENTORY line makes posting PARTS bills fail with `POSTING_RULE_INVALID` (409) instead of posting an unbalanced journal.
+- Voiding a posted bill moves the capitalised stock back out (`RECEIPT_REVERSAL`) and mirrors the journal. It is blocked with `INSUFFICIENT_STOCK_TO_REVERSE` (409) when any PARTS line's quantity is no longer on hand in its warehouse - reverse the stock issues first. Bills with payments cannot be voided (`BILL_HAS_PAYMENTS`), unchanged.
 
 ## 6. Control accounts and reconciliation
 

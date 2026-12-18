@@ -4,9 +4,14 @@
 // Supplier bills  /api/finance/supplier-bills
 //   GET list, GET :id, POST create (DRAFT), PATCH :id (DRAFT),
 //   POST :id/submit, POST :id/approve, POST :id/post, POST :id/void
-//   Posting: Dr expense accounts (by line) + Dr Input VAT / Cr AP - Suppliers
-//   (no stock valuation - PART 07). Due date from supplier payment terms.
-//   Duplicate supplier reference (same supplier) is blocked.
+//   Posting: Dr expense accounts (non-PARTS lines, by line) +
+//   Dr Inventory 1400 (PARTS lines - PART 08: capitalised into
+//   stock at unit cost amount/qty) + Dr Input VAT / Cr AP - Suppliers.
+//   Due date from supplier payment terms. Duplicate supplier
+//   reference (same supplier) is blocked.
+//   Voiding a posted PARTS bill moves the stock back out - blocked
+//   with 409 INSUFFICIENT_STOCK_TO_REVERSE when the parts are no
+//   longer on hand (same rule as goods receipts).
 // Expenses  /api/finance/expenses, /api/finance/expense-categories
 //   GET list, GET :id, POST, PATCH, POST :id/submit|approve|post|reverse|void
 //   Posting: Dr expense account (category) + Dr Input VAT / Cr Cash/Bank
@@ -20,7 +25,8 @@ import { listQuerySchema, buildOrderBy, pageWindow, parseBody } from "../../serv
 import { getFinanceSettings } from "../../services/settings.js";
 import { allocateDocumentNumber } from "../../services/numbering.js";
 import { D, roundMoney, type Decimal } from "../commercial/money.js";
-import { ZCURRENCY, ZDATE, ZMONEY, addDays, cashGlCode, defaultCashBankAccountId, loadFinTemplate, lockTenantKey, money, notFound, parsePaymentTerms, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire } from "./common.js";
+import { ZCURRENCY, ZDATE, ZMONEY, addDays, cashGlCode, defaultCashBankAccountId, loadFinTemplate, lockTenantKey, money, notFound, parsePaymentTerms, postFinance, rateFor, requireReason, requireState, reverseFinance, toWire, type FinTemplate } from "./common.js";
+import { getBalance, lockStock, moveStock, roundQty } from "../inventory/stock.js";
 
 const billLineSchema = z.object({
   lineType: z.enum(["EXPENSE", "PARTS", "SERVICES", "OTHER"]),
@@ -29,6 +35,15 @@ const billLineSchema = z.object({
   description: z.string().trim().min(1).max(300),
   amount: ZMONEY,
   taxRate: z.string().trim().regex(/^\d{1,3}(\.\d{1,2})?$/).optional(),
+  // PART 08 - PARTS lines capitalise into inventory: item + target
+  // warehouse + quantity (unit cost is derived = amount / quantity).
+  itemId: z.string().min(1).optional(),
+  warehouseId: z.string().min(1).optional(),
+  quantity: z
+    .string()
+    .trim()
+    .regex(/^\d{1,10}(\.\d{1,3})?$/, "Quantity must be a positive decimal string with at most 3 decimals")
+    .optional(),
 });
 const billCreateSchema = z.object({
   supplierId: z.string().min(1),
@@ -98,20 +113,56 @@ export default async function billRoutes(app: FastifyInstance) {
 
   async function validateBillLines(app: FastifyInstance, tenantId: string, lines: z.infer<typeof billLineSchema>[]) {
     const rows = [];
+    // PART 08: warehouses of PARTS lines are validated once per call
+    const warehouseCache = new Map<string, { isActive: boolean; code: string } | null>();
+    const itemCache = new Map<string, { status: string; code: string } | null>();
     for (const l of lines) {
       const amount = new D(l.amount);
       if (!amount.greaterThan(0)) throw new AppError(400, "INVALID_AMOUNT", "Line amount must be greater than zero");
       const rate = l.taxRate ? new D(l.taxRate) : new D(0);
       if (rate.greaterThan(100)) throw new AppError(400, "INVALID_TAX_RATE", "Tax rate cannot exceed 100%");
+      const taxAmount = roundMoney(amount.times(rate).div(100));
+      if (l.lineType === "PARTS") {
+        // PART 08: PARTS lines carry quantity + item + warehouse and are
+        // capitalised into Inventory 1400 instead of the expense account.
+        if (!l.itemId || !l.warehouseId || !l.quantity) {
+          throw new AppError(400, "PARTS_LINE_REQUIRES_STOCK_DATA", "PARTS lines require itemId, warehouseId and quantity (the line is capitalised into inventory)");
+        }
+        const qty = roundQty(new D(l.quantity));
+        if (!qty.greaterThan(0)) throw new AppError(400, "INVALID_QUANTITY", "PARTS line quantity must be greater than zero");
+        if (!warehouseCache.has(l.warehouseId)) warehouseCache.set(l.warehouseId, await app.prisma.warehouse.findFirst({ where: { id: l.warehouseId, tenantId }, select: { isActive: true, code: true } }));
+        const wh = warehouseCache.get(l.warehouseId);
+        if (!wh) throw new AppError(400, "INVALID_REFERENCE", "Warehouse does not exist in this tenant");
+        if (!wh.isActive) throw new AppError(409, "WAREHOUSE_INACTIVE", `Warehouse ${wh.code} is not active`);
+        if (!itemCache.has(l.itemId)) itemCache.set(l.itemId, await app.prisma.inventoryItem.findFirst({ where: { id: l.itemId, tenantId }, select: { status: true, code: true } }));
+        const item = itemCache.get(l.itemId);
+        if (!item) throw new AppError(400, "INVALID_REFERENCE", "Item does not exist in this tenant");
+        if (item.status !== "ACTIVE") throw new AppError(409, "ITEM_INACTIVE", `Item ${item.code} is not active`);
+        const unitCost = amount.div(qty).toDecimalPlaces(4, D.ROUND_HALF_UP);
+        if (!unitCost.greaterThan(0)) throw new AppError(400, "INVALID_AMOUNT", "PARTS lines must have a positive unit cost (amount / quantity)");
+        // the expense account column is NOT NULL: keep the supplied /
+        // default code for traceability; PARTS lines never post to it
+        const partsCode = l.expenseAccountCode ?? expenseLineDefault.PARTS;
+        rows.push({ lineType: l.lineType, expenseAccountCode: partsCode, serviceCategoryId: l.serviceCategoryId ?? null, description: l.description, amount, taxRate: rate, taxAmount, lineTotal: roundMoney(amount.plus(taxAmount)), itemId: l.itemId, warehouseId: l.warehouseId, quantity: qty, unitCost });
+        continue;
+      }
+      // non-PARTS lines: stock fields are always cleared (never mixed)
       const code = l.expenseAccountCode ?? expenseLineDefault[l.lineType];
       const acct = await app.prisma.account.findFirst({ where: { tenantId, code, status: "ACTIVE", isPostable: true } });
       if (!acct || acct.type !== "EXPENSE") throw new AppError(400, "INVALID_ACCOUNT", `Line expense account ${code} does not exist, is not postable or is not an EXPENSE account`);
-      const taxAmount = roundMoney(amount.times(rate).div(100));
-      rows.push({ lineType: l.lineType, expenseAccountCode: code, serviceCategoryId: l.serviceCategoryId ?? null, description: l.description, amount, taxRate: rate, taxAmount, lineTotal: roundMoney(amount.plus(taxAmount)) });
+      rows.push({ lineType: l.lineType, expenseAccountCode: code, serviceCategoryId: l.serviceCategoryId ?? null, description: l.description, amount, taxRate: rate, taxAmount, lineTotal: roundMoney(amount.plus(taxAmount)), itemId: null, warehouseId: null, quantity: null, unitCost: null });
     }
     const subtotal = roundMoney(rows.reduce((s, r) => s.plus(r.amount), new D(0)));
     const taxTotal = roundMoney(rows.reduce((s, r) => s.plus(r.taxAmount), new D(0)));
     return { rows, subtotal, taxTotal, total: roundMoney(subtotal.plus(taxTotal)) };
+  }
+
+  /** PART 08: a bill with PARTS lines needs a DEBIT INVENTORY (1400) line
+   * in the SUPPLIER_BILL posting-rule template; give a clear error when an
+   * owner-customized rule lacks it instead of an unbalanced journal. */
+  function assertTemplateHasInventoryDebit(template: FinTemplate): void {
+    const has = template.lines.some((l) => l.side === "DEBIT" && l.role === "INVENTORY");
+    if (!has) throw new AppError(409, "POSTING_RULE_INVALID", "The SUPPLIER_BILL posting rule has no DEBIT INVENTORY line - PARTS bill lines capitalise into Inventory; add the line (Accounting > Posting Rules) or run the seed");
   }
 
   app.post("/supplier-bills", { preHandler: [app.requirePermission("supplier_bills.create")] }, async (req, reply) => {
@@ -223,8 +274,40 @@ export default async function billRoutes(app: FastifyInstance) {
       requireState(b!.status, ["APPROVED"], "Supplier bill");
       await lockTenantKey(tx, `bill:${tenantId}:${b!.id}`);
       await requireAttachment(app, tenantId, "SUPPLIER_BILL", b!.id, settings.supplierBills.requireAttachment);
+      const partsLines = b!.lines.filter((l) => l.lineType === "PARTS" && l.itemId && l.warehouseId);
+      // PART 08: bills with PARTS lines need the INVENTORY debit role in
+      // the SUPPLIER_BILL posting-rule template
+      if (partsLines.length > 0) {
+        assertTemplateHasInventoryDebit(await loadFinTemplate(tx, tenantId, "SUPPLIER_BILL"));
+        await lockStock(tx, tenantId, partsLines.map((l) => ({ itemId: l.itemId!, warehouseId: l.warehouseId! })));
+        for (const l of partsLines) {
+          const warehouse = await tx.warehouse.findFirst({ where: { id: l.warehouseId!, tenantId } });
+          if (!warehouse || !warehouse.isActive) throw new AppError(409, "WAREHOUSE_INACTIVE", `Warehouse of PARTS line "${l.description}" is not active`);
+          const qty = roundQty(new D(l.quantity!));
+          if (!qty.greaterThan(0)) throw new AppError(400, "INVALID_QUANTITY", `PARTS line "${l.description}" has a non-positive quantity`);
+          await moveStock(tx, {
+            tenantId,
+            itemId: l.itemId!,
+            warehouseId: l.warehouseId!,
+            quantity: qty,
+            value: new D(l.amount),
+            movementType: "RECEIPT",
+            documentType: "SUPPLIER_BILL",
+            documentId: b!.id,
+            documentNumber: b!.billNumber,
+            lineId: l.id,
+            movementDate: b!.billDate,
+            userId: req.user!.id,
+          });
+        }
+      }
+      // expense lines by account code (PARTS lines are capitalised, not expensed)
       const expenseByCode: Record<string, Decimal> = {};
-      for (const l of b!.lines) expenseByCode[l.expenseAccountCode] = (expenseByCode[l.expenseAccountCode] ?? new D(0)).plus(new D(l.amount));
+      let inventoryTotal = new D(0);
+      for (const l of b!.lines) {
+        if (l.lineType === "PARTS") inventoryTotal = inventoryTotal.plus(new D(l.amount));
+        else expenseByCode[l.expenseAccountCode] = (expenseByCode[l.expenseAccountCode] ?? new D(0)).plus(new D(l.amount));
+      }
       const total = new D(b!.total);
       const tax = new D(b!.taxTotal);
       const billDate = b!.billDate;
@@ -240,7 +323,7 @@ export default async function billRoutes(app: FastifyInstance) {
         currency: b!.currency,
         rate,
         eventType: "SUPPLIER_BILL",
-        amounts: { INPUT_VAT: tax, AP: total, expenseByCode },
+        amounts: { INPUT_VAT: tax, AP: total, INVENTORY: inventoryTotal, expenseByCode },
         dims: { supplierId: b!.supplierId },
         idempotencyKey: `SUPPLIER_BILL:SupplierBill:${b!.id}:POST`,
       });
@@ -259,13 +342,42 @@ export default async function billRoutes(app: FastifyInstance) {
     const body = parseBody(z.object({ reason: z.string().trim().min(3).max(500) }), req.body);
     const tenantId = req.user!.tenantId;
     const updated = await app.prisma.$transaction(async (tx) => {
-      const b = await tx.supplierBill.findFirst({ where: { id: req.params.id, tenantId } });
+      const b = await tx.supplierBill.findFirst({ where: { id: req.params.id, tenantId }, include: { lines: true } });
       if (!b) notFound("Supplier bill");
       requireState(b!.status, ["DRAFT", "PENDING_APPROVAL", "APPROVED", "POSTED"], "Supplier bill");
       if (new D(b!.amountPaid).greaterThan(0)) throw new AppError(409, "BILL_HAS_PAYMENTS", "A supplier bill with payments cannot be voided");
       let status: "VOID" | "REVERSED" = "VOID";
       if (b!.status === "POSTED") {
         status = "REVERSED";
+        // PART 08: return the capitalised stock of PARTS lines first -
+        // blocked when the parts are no longer on hand (same rule as
+        // goods-receipt reversals)
+        const partsLines = b!.lines.filter((l) => l.lineType === "PARTS" && l.itemId && l.warehouseId);
+        if (partsLines.length > 0) {
+          await lockStock(tx, tenantId, partsLines.map((l) => ({ itemId: l.itemId!, warehouseId: l.warehouseId! })));
+          for (const l of partsLines) {
+            const bal = await getBalance(tx, tenantId, l.itemId!, l.warehouseId!);
+            if (bal.quantity.lessThan(new D(l.quantity!))) {
+              throw new AppError(409, "INSUFFICIENT_STOCK_TO_REVERSE", `Item ${l.itemId}: only ${bal.quantity.toString()} on hand in this warehouse, the bill supplied ${new D(l.quantity!).toString()} - reverse the issues first`);
+            }
+          }
+          for (const l of partsLines) {
+            await moveStock(tx, {
+              tenantId,
+              itemId: l.itemId!,
+              warehouseId: l.warehouseId!,
+              quantity: new D(l.quantity!).neg(),
+              value: new D(l.amount).neg(),
+              movementType: "RECEIPT_REVERSAL",
+              documentType: "SUPPLIER_BILL",
+              documentId: b!.id,
+              documentNumber: b!.billNumber,
+              lineId: l.id,
+              movementDate: new Date(),
+              userId: req.user!.id,
+            });
+          }
+        }
         if (b!.journalEntryId) await reverseFinance(app, tx, { tenantId, userId: req.user!.id, originalId: b!.journalEntryId, reason: `Supplier bill ${b!.billNumber} voided: ${body.reason}`, description: `Reversal of supplier bill ${b!.billNumber}`, sourceTypeOverride: "SUPPLIER_BILL" });
         await tx.supplierOpenItem.updateMany({ where: { tenantId, originType: "SUPPLIER_BILL", originId: b!.id, status: "OPEN" }, data: { status: "CANCELLED", openAmount: new D(0) } });
       }

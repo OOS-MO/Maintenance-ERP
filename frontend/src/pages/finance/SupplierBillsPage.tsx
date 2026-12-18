@@ -1,7 +1,8 @@
 // PART 06 - Supplier bills (AP invoices). Draft -> submit -> approve (if
 // required) -> post (needs the supplier invoice attachment). Posting:
-// Dr expense accounts + Dr input VAT / Cr Accounts Payable. Payments are
-// made from the Payments page (FIFO settles the open AP item).
+// Dr expense accounts + Dr Inventory 1400 (PARTS lines - PART 08: parts
+// are capitalised into stock) + Dr input VAT / Cr Accounts Payable.
+// Payments are made from the Payments page (FIFO settles the open AP item).
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
@@ -19,6 +20,11 @@ interface BillLine {
   taxRate: string;
   taxAmount: string;
   lineTotal: string;
+  // PART 08 - present on PARTS lines only
+  itemId?: string | null;
+  warehouseId?: string | null;
+  quantity?: string | null;
+  unitCost?: string | null;
 }
 
 interface BillRow {
@@ -49,17 +55,26 @@ interface DraftLine {
   description: string;
   amount: string;
   taxRate: string;
+  // PART 08 - PARTS lines (capitalised into inventory)
+  itemId: string;
+  warehouseId: string;
+  quantity: string;
 }
 
 const STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "POSTED", "VOID", "REVERSED"];
 const today = () => new Date().toISOString().slice(0, 10);
-const newLine = (): DraftLine => ({ lineType: "PARTS", expenseAccountCode: "5390", description: "", amount: "", taxRate: "" });
+const newLine = (): DraftLine => ({ lineType: "PARTS", expenseAccountCode: "5390", description: "", amount: "", taxRate: "", itemId: "", warehouseId: "", quantity: "" });
 
 export default function SupplierBillsPage() {
   const { hasPermission } = useAuth();
   const list = useList<BillRow>("/api/finance/supplier-bills", 20);
   const suppliers = useOptions(hasPermission("suppliers.read") ? "/api/suppliers?limit=200" : null);
   const accounts = useOptions(hasPermission("settings.read") ? "/api/finance/accounts-by-type?type=EXPENSE" : null);
+  // PART 08: item / warehouse selectors for PARTS lines (read requires an
+  // inventory view permission; the bill creator picks where stock lands)
+  const canReadStock = hasPermission("inventory.master.read") || hasPermission("inventory.transactions.view");
+  const warehouses = useOptions(canReadStock ? "/api/inventory/warehouses" : null);
+  const items = useOptions(canReadStock ? "/api/inventory?limit=500&status=ACTIVE" : null);
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState<BillRow | null>(null);
   const [voidFor, setVoidFor] = useState<BillRow | null>(null);
@@ -97,7 +112,15 @@ export default function SupplierBillsPage() {
       ...(form.supplierReference ? { supplierReference: form.supplierReference } : {}),
       ...(form.dueDate ? { dueDate: form.dueDate } : {}),
       ...(form.notes ? { notes: form.notes } : {}),
-      lines: form.lines.map((l) => ({ lineType: l.lineType, expenseAccountCode: l.expenseAccountCode, description: l.description, amount: l.amount, ...(l.taxRate ? { taxRate: l.taxRate } : {}) })),
+      lines: form.lines.map((l) => ({
+        lineType: l.lineType,
+        expenseAccountCode: l.expenseAccountCode,
+        description: l.description,
+        amount: l.amount,
+        ...(l.taxRate ? { taxRate: l.taxRate } : {}),
+        // PART 08: PARTS lines are capitalised into inventory
+        ...(l.lineType === "PARTS" ? { itemId: l.itemId, warehouseId: l.warehouseId, quantity: l.quantity } : {}),
+      })),
     };
     const done = await run(() => api("/api/finance/supplier-bills", { method: "POST", body: JSON.stringify(body) }));
     if (done) {
@@ -118,7 +141,15 @@ export default function SupplierBillsPage() {
     return done;
   };
 
-  const linesValid = form.lines.length > 0 && form.lines.every((l) => l.description.trim() && Number(l.amount) > 0 && l.expenseAccountCode);
+  const linesValid =
+    form.lines.length > 0 &&
+    form.lines.every(
+      (l) =>
+        l.description.trim() &&
+        Number(l.amount) > 0 &&
+        l.expenseAccountCode &&
+        (l.lineType !== "PARTS" || (l.itemId && l.warehouseId && Number(l.quantity) > 0))
+    );
 
   return (
     <div>
@@ -217,30 +248,59 @@ export default function SupplierBillsPage() {
           <h3 className="mb-2 mt-4 text-xs font-semibold uppercase text-slate-500">Lines</h3>
           <div className="space-y-2">
             {form.lines.map((l, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2 rounded border border-slate-100 p-2">
-                <select
-                  className="input col-span-3"
-                  value={l.lineType}
-                  onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, lineType: e.target.value as DraftLine["lineType"] } : x)) })}
-                >
-                  <option value="PARTS">Parts</option>
-                  <option value="SERVICES">Services</option>
-                  <option value="EXPENSE">Expense</option>
-                  <option value="OTHER">Other</option>
-                </select>
-                <select className="input col-span-3" value={l.expenseAccountCode} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, expenseAccountCode: e.target.value } : x)) })}>
-                  {(accounts.length ? accounts : [{ id: "d", code: "5390", nameEn: "General expenses" }]).map((a) => (
-                    <option key={a.id} value={a.code ?? "5390"}>
-                      {a.code} {a.nameEn}
-                    </option>
-                  ))}
-                </select>
-                <input className="input col-span-3" placeholder="Description" value={l.description} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)) })} />
-                <input className="input col-span-1" placeholder="Amount" inputMode="decimal" value={l.amount} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)) })} />
-                <input className="input col-span-1" placeholder="VAT %" inputMode="decimal" value={l.taxRate} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, taxRate: e.target.value } : x)) })} />
-                <button className="btn-secondary col-span-1 !px-2 text-xs" disabled={form.lines.length === 1} onClick={() => setForm({ ...form, lines: form.lines.filter((_, j) => j !== i) })}>
-                  x
-                </button>
+              <div key={i} className="space-y-2 rounded border border-slate-100 p-2">
+                <div className="grid grid-cols-12 gap-2">
+                  <select
+                    className="input col-span-3"
+                    value={l.lineType}
+                    onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, lineType: e.target.value as DraftLine["lineType"] } : x)) })}
+                  >
+                    <option value="PARTS">Parts</option>
+                    <option value="SERVICES">Services</option>
+                    <option value="EXPENSE">Expense</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                  {l.lineType === "PARTS" ? (
+                    <span className="col-span-3 self-center text-xs text-slate-500">Capitalised into Inventory 1400</span>
+                  ) : (
+                    <select className="input col-span-3" value={l.expenseAccountCode} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, expenseAccountCode: e.target.value } : x)) })}>
+                      {(accounts.length ? accounts : [{ id: "d", code: "5390", nameEn: "General expenses" }]).map((a) => (
+                        <option key={a.id} value={a.code ?? "5390"}>
+                          {a.code} {a.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input className="input col-span-3" placeholder="Description" value={l.description} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)) })} />
+                  <input className="input col-span-2" placeholder="Amount" inputMode="decimal" value={l.amount} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)) })} />
+                  <input className="input col-span-1" placeholder="VAT %" inputMode="decimal" value={l.taxRate} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, taxRate: e.target.value } : x)) })} />
+                </div>
+                {l.lineType === "PARTS" ? (
+                  <div className="grid grid-cols-12 gap-2">
+                    <select className="input col-span-5" value={l.itemId} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, itemId: e.target.value } : x)) })}>
+                      <option value="">Item (stock in)...</option>
+                      {items.map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.code} {it.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <select className="input col-span-4" value={l.warehouseId} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, warehouseId: e.target.value } : x)) })}>
+                      <option value="">Warehouse...</option>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.nameEn ?? w.name ?? w.code}
+                        </option>
+                      ))}
+                    </select>
+                    <input className="input col-span-3" placeholder="Quantity" inputMode="decimal" value={l.quantity} onChange={(e) => setForm({ ...form, lines: form.lines.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)) })} />
+                  </div>
+                ) : null}
+                <div className="flex justify-end">
+                  <button className="btn-secondary !px-2 text-xs" disabled={form.lines.length === 1} onClick={() => setForm({ ...form, lines: form.lines.filter((_, j) => j !== i) })}>
+                    Remove line
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -321,6 +381,7 @@ export default function SupplierBillsPage() {
                     <th className="table-th">Type</th>
                     <th className="table-th">Account</th>
                     <th className="table-th">Description</th>
+                    <th className="table-th">Stock</th>
                     <th className="table-th text-right">Amount</th>
                     <th className="table-th text-right">VAT</th>
                     <th className="table-th text-right">Total</th>
@@ -330,8 +391,11 @@ export default function SupplierBillsPage() {
                   {sel.lines.map((l) => (
                     <tr key={l.id}>
                       <td className="table-td text-xs">{l.lineType.toLowerCase()}</td>
-                      <td className="table-td font-mono text-xs">{l.expenseAccountCode}</td>
+                      <td className="table-td font-mono text-xs">{l.lineType === "PARTS" ? `1400 (${l.expenseAccountCode})` : l.expenseAccountCode}</td>
                       <td className="table-td">{l.description}</td>
+                      <td className="table-td text-xs text-slate-500">
+                        {l.lineType === "PARTS" && l.quantity ? `${l.quantity} × ${l.unitCost ?? "-"} (item ${l.itemId ?? "-"})` : "-"}
+                      </td>
                       <td className="table-td text-right">{money(l.amount)}</td>
                       <td className="table-td text-right">{money(l.taxAmount)}</td>
                       <td className="table-td text-right">{money(l.lineTotal)}</td>

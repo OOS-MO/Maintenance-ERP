@@ -2826,9 +2826,17 @@ model SupplierBillLine {
   taxRate            Decimal      @default(0) @db.Decimal(5, 2)
   taxAmount          Decimal      @default(0) @db.Decimal(14, 2)
   lineTotal          Decimal      @default(0) @db.Decimal(14, 2)
+  // PART 08 - PARTS lines capitalise into inventory: the received item,
+  // target warehouse, quantity and derived unit cost (amount / quantity).
+  // Required for lineType = PARTS, always null on the other line types.
+  itemId             String?
+  warehouseId        String?
+  quantity            Decimal?     @db.Decimal(14, 3)
+  unitCost            Decimal?     @db.Decimal(18, 4)
   tenant             Tenant       @relation(fields: [tenantId], references: [id])
   bill               SupplierBill @relation(fields: [billId], references: [id], onDelete: Cascade)
   @@index([tenantId, billId])
+  @@index([tenantId, itemId])
 }
 
 model ExpenseCategory {

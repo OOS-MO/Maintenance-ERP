@@ -1,4 +1,38 @@
 # CHANGELOG — OOS Maintenance ERP
+## 0.8.0 - PART 08: Supplier-bill parts capitalisation + work-order costing (2026-12-18)
+### Added
+- **Migration `20261221100000_part08_supplier_bill_parts`** (new columns
+  only): `SupplierBillLine.itemId / warehouseId / quantity / unitCost`
+  (nullable; populated for PARTS lines) + index `SupplierBillLine(tenantId,
+  itemId)`.
+- **Supplier-bill PARTS lines capitalise into inventory**: PARTS lines now
+  require `itemId`, `warehouseId` and `quantity`, validate the warehouse
+  (ACTIVE) and item (ACTIVE), derive `unitCost = amount / quantity` (4 dp,
+  must be positive) and post **Dr Inventory 1400** with the PARTS subtotal
+  instead of the expense account, alongside the unchanged SERVICES /
+  EXPENSE / OTHER expense lines, Dr Input VAT 1300 / Cr AP 2110. The stock
+  moves in through `inventory/stock.ts moveStock` (movement type RECEIPT,
+  document type SUPPLIER_BILL, per item+warehouse advisory locks), so the
+  valuation report still equals the 1400 ledger. Voiding a posted bill moves
+  the stock back out (`RECEIPT_REVERSAL`) and is blocked with 409
+  `INSUFFICIENT_STOCK_TO_REVERSE` when the parts are no longer on hand
+  (same rule as goods-receipt reversals) and `BILL_HAS_PAYMENTS` when paid.
+- **Seed**: the `SUPPLIER_BILL` posting-rule template gained the
+  `DEBIT INVENTORY 1400` role line (same INVENTORY role as
+  `INVENTORY_RECEIPT`). Tenants whose template still exactly matches the
+  PART 06 default are upgraded idempotently; owner-customized templates are
+  never overwritten - posting a PARTS bill against a customized template
+  without the INVENTORY line fails with a clear `POSTING_RULE_INVALID`
+  instead of an unbalanced journal.
+- **Frontend**: the supplier-bill editor shows item / warehouse / quantity
+  inputs on PARTS lines and the bill detail lists the stock data; PARTS
+  lines are labelled "Capitalised into Inventory 1400".
+- **Tests** (`tests/finance-bills-parts.test.ts`): mixed-bill journal lines
+  (Dr 1400 / Dr 5390 / Dr 1300 / Cr 2110), stock balance + movement row +
+  valuation = 1400 ledger, services-only bills unchanged, void restores
+  stock, insufficient-stock block, template upgrade + customization guard,
+  validation errors, RBAC, cross-tenant isolation.
+
 ## 0.7.0 - PART 07: Inventory Transactions (Goods Receipts, Stock Issues, Valuation, COGS) (2026-12-18)
 ### Added
 - **Migration `20261220000000_part07_inventory`** (new tables only): enums

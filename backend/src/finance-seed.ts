@@ -218,9 +218,10 @@ const RULES: FinanceRuleSeed[] = [
   {
     code: "SUPPLIER_BILL",
     eventType: "SUPPLIER_BILL",
-    description: "Supplier bill posted: Dr expense accounts (by line) / Dr Input VAT / Cr Accounts Payable - Suppliers. No stock valuation (PART 07).",
+    description: "Supplier bill posted: Dr expense accounts (non-PARTS lines, by line) / Dr Inventory 1400 (PARTS lines - capitalised into stock, PART 08) / Dr Input VAT / Cr Accounts Payable - Suppliers.",
     template: {
       lines: [
+        { side: "DEBIT", role: "INVENTORY", accountCode: "1400" },
         { side: "DEBIT", role: "EXPENSE", accountCode: "5390" },
         { side: "DEBIT", role: "INPUT_VAT", accountCode: "1300" },
         { side: "CREDIT", role: "AP", accountCode: "2110" },
@@ -297,6 +298,33 @@ const RULES: FinanceRuleSeed[] = [
 
 // ------------------------- Seed routine -------------------------
 
+/** PART 08: superseded default templates. An ACTIVE rule whose lines
+ * still exactly match one of these gets upgraded to the new default
+ * (idempotent, owner-customized templates are never touched). */
+const SUPERSEDED_DEFAULTS: Record<string, { side: string; role: string; accountCode: string }[]> = {
+  // PART 06 default before PART 08: no INVENTORY debit for PARTS lines
+  SUPPLIER_BILL: [
+    { side: "DEBIT", role: "EXPENSE", accountCode: "5390" },
+    { side: "DEBIT", role: "INPUT_VAT", accountCode: "1300" },
+    { side: "CREDIT", role: "AP", accountCode: "2110" },
+  ],
+};
+
+function templateLinesOf(raw: unknown): { side: string; role: string; accountCode: string }[] {
+  const lines = (raw ?? {}) as { lines?: unknown[] };
+  if (!Array.isArray(lines.lines)) return [];
+  return (lines.lines as Record<string, unknown>[]).map((l) => ({
+    side: String(l.side),
+    role: String(l.role),
+    accountCode: String(l.accountCode ?? ""),
+  }));
+}
+
+function sameLines(a: { side: string; role: string; accountCode: string }[], b: { side: string; role: string; accountCode: string }[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((l, i) => l.side === b[i].side && l.role === b[i].role && l.accountCode === b[i].accountCode);
+}
+
 export async function seedFinance(prisma: PrismaClient, tenantId: string) {
   // 1. Expense categories
   for (const c of EXPENSE_CATEGORIES) {
@@ -327,7 +355,10 @@ export async function seedFinance(prisma: PrismaClient, tenantId: string) {
 
   // 4. Posting rules: upgrade only rules that are still the PART 05
   // PENDING_POLICY placeholder (status PENDING_POLICY + no template lines);
-  // create the new finance rules. Owner-configured ACTIVE rules are kept.
+  // create the new finance rules. Owner-configured ACTIVE rules are kept,
+  // except rules that still carry the exact superseded default template
+  // (PART 08: SUPPLIER_BILL gains the INVENTORY debit role) - those are
+  // upgraded to the new shipped default.
   for (const r of RULES) {
     const existing = await prisma.postingRule.findUnique({ where: { tenantId_code: { tenantId, code: r.code } } });
     if (!existing) {
@@ -336,7 +367,9 @@ export async function seedFinance(prisma: PrismaClient, tenantId: string) {
     }
     const tpl = (existing.template ?? {}) as { lines?: unknown[] };
     const isPlaceholder = existing.status === "PENDING_POLICY" && (!Array.isArray(tpl.lines) || tpl.lines.length === 0);
-    if (isPlaceholder) {
+    const old = SUPERSEDED_DEFAULTS[r.code];
+    const isSupersededDefault = old ? sameLines(templateLinesOf(existing.template), old) : false;
+    if (isPlaceholder || isSupersededDefault) {
       await prisma.postingRule.update({ where: { id: existing.id }, data: { status: "ACTIVE", eventType: r.eventType, description: r.description, template: r.template as object } });
     }
   }
